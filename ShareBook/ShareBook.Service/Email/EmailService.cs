@@ -302,24 +302,43 @@ public class EmailService : IEmailService
 
     public async Task<IList<MailBounce>> GetBouncesAsync(string email)
     {
-        return await _ctx.MailBounces.Where(m => m.Email != null && email.Contains(m.Email)).ToListAsync();
+        return await _ctx.MailBounces
+            .AsNoTracking()
+            .Where(m => m.Email == email)
+            .ToListAsync();
     }
 
     public async Task<bool> IsBounceAsync(string email)
     {
-        var bounces = await GetBouncesAsync(email);
-
-
-        var hardBounces = bounces.Where(b => !b.IsSoft).ToList();
-        var oneDayAgo = _timeProvider.GetUtcNow().UtcDateTime.AddDays(-1);
-        var softBounces = bounces.Where(b => b.IsSoft && b.CreationDate > oneDayAgo).ToList();
-
-        if (hardBounces.Exists(b => b.Email == email))
+        if (await _ctx.MailBounces
+            .AsNoTracking()
+            .AnyAsync(bounce => bounce.Email == email && !bounce.IsSoft))
             return true;
 
-        if (softBounces.Exists(b => b.Email == email))
-            return true;
+        var now = _timeProvider.GetUtcNow().UtcDateTime;
+        var ninetyDaysAgo = now.AddDays(-90);
+        var recentSoftBounceDates = await _ctx.MailBounces
+            .AsNoTracking()
+            .Where(bounce => bounce.Email == email
+                && bounce.IsSoft
+                && bounce.CreationDate > ninetyDaysAgo
+                && bounce.CreationDate <= now)
+            .OrderByDescending(bounce => bounce.CreationDate)
+            .Select(bounce => bounce.CreationDate!.Value)
+            .Take(4)
+            .ToListAsync();
 
-        return false;
+        if (recentSoftBounceDates.Count == 0)
+            return false;
+
+        var blockPeriod = recentSoftBounceDates.Count switch
+        {
+            1 => TimeSpan.FromHours(24),
+            2 => TimeSpan.FromHours(72),
+            3 => TimeSpan.FromDays(7),
+            _ => TimeSpan.FromDays(30),
+        };
+
+        return now < recentSoftBounceDates[0].Add(blockPeriod);
     }
 }
