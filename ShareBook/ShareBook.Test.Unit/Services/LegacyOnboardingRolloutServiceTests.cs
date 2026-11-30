@@ -86,6 +86,10 @@ public class LegacyOnboardingRolloutServiceTests
             "UPDATE \"JobHistories\" SET \"CreationDate\" = {0} WHERE \"JobName\" = {1}",
             secondBatch.ExecutedAtUtc,
             "LegacyOnboardingBackfill");
+        await context.Database.ExecuteSqlRawAsync(
+            "UPDATE \"Users\" SET \"CreationDate\" = {0} WHERE \"Id\" = {1}",
+            Now.UtcDateTime.AddDays(-10),
+            remainingUser.Id);
         context.ChangeTracker.Clear();
 
         var service = new LegacyOnboardingRolloutService(
