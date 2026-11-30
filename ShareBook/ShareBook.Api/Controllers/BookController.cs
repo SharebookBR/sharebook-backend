@@ -143,6 +143,15 @@ public class BookController(IBookService bookService,
         return Ok(new Result { SuccessMessage = "Livro alterado com sucesso!" });
     }
 
+    [HttpPost("SwapSlugs")]
+    [Authorize("Bearer")]
+    [AuthorizationFilter(Permissions.Permission.ApproveBook)]
+    public async Task<Result> SwapSlugsAsync([FromBody] SwapBookSlugsVM model)
+    {
+        await _service.SwapSlugsAsync(model.FirstBookId, model.SecondBookId);
+        return new Result("Slugs trocados com sucesso.");
+    }
+
     [Authorize("Bearer")]
     [HttpDelete("{id}")]
     [AuthorizationFilter(Permissions.Permission.DonateBook)]

@@ -100,6 +100,64 @@ public class BookServiceTests
     }
 
     [Fact]
+    public async Task SwapSlugsAsync_ShouldSwapOnlyTheSlugs()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseSqlite(connection)
+            .Options;
+        await using var context = new ApplicationDbContext(options);
+        await context.Database.EnsureCreatedAsync();
+
+        var user = new User
+        {
+            Name = "Slug donor",
+            Email = "slug-donor@example.com",
+            Password = "password",
+            PasswordSalt = "salt",
+            Address = new Address { City = "Rio", State = "RJ", Country = "Brasil" }
+        };
+        var category = new Category { Name = "Ficção científica" };
+        var historicalBook = new Book
+        {
+            Title = "Jogos Vorazes legado",
+            Author = "Suzanne Collins",
+            Slug = "jogos-vorazes",
+            ImageSlug = "jogos-vorazes.jpeg",
+            Status = BookStatus.Canceled,
+            User = user,
+            Category = category
+        };
+        var campaignBook = new Book
+        {
+            Title = "Jogos Vorazes",
+            Author = "Suzanne Collins",
+            Slug = "jogos-vorazes_copy1",
+            ImageSlug = "jogos-vorazes_copy1.jpg",
+            Status = BookStatus.Scheduled,
+            User = user,
+            Category = category
+        };
+        context.Books.AddRange(historicalBook, campaignBook);
+        await context.SaveChangesAsync();
+
+        var service = CreateService(new BookRepository(context), context, new UnitOfWork(context));
+
+        await service.SwapSlugsAsync(historicalBook.Id, campaignBook.Id);
+
+        context.ChangeTracker.Clear();
+        var updatedHistorical = await context.Books.SingleAsync(book => book.Id == historicalBook.Id);
+        var updatedCampaign = await context.Books.SingleAsync(book => book.Id == campaignBook.Id);
+
+        Assert.Equal("jogos-vorazes_copy1", updatedHistorical.Slug);
+        Assert.Equal("jogos-vorazes", updatedCampaign.Slug);
+        Assert.Equal(BookStatus.Canceled, updatedHistorical.Status);
+        Assert.Equal(BookStatus.Scheduled, updatedCampaign.Status);
+        Assert.Equal("jogos-vorazes_copy1.jpg", updatedCampaign.ImageSlug);
+    }
+
+    [Fact]
     public async Task GetNewest15EBooksAsync_ShouldOrderByApprovalDateWithCreationDateFallback()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
@@ -1093,9 +1151,9 @@ public class BookServiceTests
         Assert.Null(await context.Books.FindAsync(bookId));
     }
 
-    private BookService CreateService(IBookRepository repository, ApplicationDbContext context)
+    private BookService CreateService(IBookRepository repository, ApplicationDbContext context, IUnitOfWork? unitOfWork = null)
         => new BookService(repository, context,
-            unitOfWorkMock.Object, new BookValidator(),
+            unitOfWork ?? unitOfWorkMock.Object, new BookValidator(),
             uploadServiceMock.Object, bookEmailService.Object, configurationMock.Object,
             sqsMock.Object, ebookServiceMock.Object, categoryRepositoryMock.Object, TimeProvider.System, currentUserAccessorMock.Object, tagServiceMock.Object);
 
