@@ -57,7 +57,7 @@ public interface IBookService : IBaseService<Book>
     Task<Book?> BySlugAsync(string slug);
 
     /// <summary>Troca os slugs de dois livros sem alterar nenhum outro dado da doação.</summary>
-    Task SwapSlugsAsync(Guid firstBookId, Guid secondBookId);
+    Task SwapSlugsAsync(Guid firstBookId, Guid secondBookId, string? firstSlug = null, string? secondSlug = null);
 
     Task<IList<Book>> GetRecommendationsAsync(Guid bookId, int limit = 6);
 

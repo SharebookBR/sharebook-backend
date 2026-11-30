@@ -92,7 +92,7 @@ public partial class BookService(IBookRepository bookRepository,
         return false;
     }
 
-    public async Task SwapSlugsAsync(Guid firstBookId, Guid secondBookId)
+    public async Task SwapSlugsAsync(Guid firstBookId, Guid secondBookId, string? firstSlug = null, string? secondSlug = null)
     {
         if (firstBookId == Guid.Empty || secondBookId == Guid.Empty)
             throw new ShareBookException("Informe os dois livros para trocar os slugs.");
@@ -103,8 +103,10 @@ public partial class BookService(IBookRepository bookRepository,
         await _unitOfWork.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
         try
         {
-            var firstBook = await _repository.FindAsync(firstBookId);
-            var secondBook = await _repository.FindAsync(secondBookId);
+            var firstBook = await _repository.FindAsync(firstBookId)
+                ?? await FindBySlugForSwapAsync(firstSlug);
+            var secondBook = await _repository.FindAsync(secondBookId)
+                ?? await FindBySlugForSwapAsync(secondSlug);
 
             if (firstBook == null || secondBook == null)
                 throw new ShareBookException(ShareBookException.Error.NotFound);
@@ -115,18 +117,18 @@ public partial class BookService(IBookRepository bookRepository,
             if (firstBook.Slug.Equals(secondBook.Slug, StringComparison.OrdinalIgnoreCase))
                 throw new ShareBookException("Os dois livros já usam o mesmo slug.");
 
-            var firstSlug = firstBook.Slug;
-            var secondSlug = secondBook.Slug;
+            var firstCurrentSlug = firstBook.Slug;
+            var secondCurrentSlug = secondBook.Slug;
 
             // O índice de slug é único e imediato. O valor temporário libera o slug
             // do primeiro livro antes de atribuí-lo ao segundo, sem tocar nos demais campos.
             firstBook.Slug = $"slug-swap-{Guid.NewGuid():N}";
             await _context.SaveChangesAsync();
 
-            secondBook.Slug = firstSlug;
+            secondBook.Slug = firstCurrentSlug;
             await _context.SaveChangesAsync();
 
-            firstBook.Slug = secondSlug;
+            firstBook.Slug = secondCurrentSlug;
             await _context.SaveChangesAsync();
 
             await _unitOfWork.CommitAsync();
@@ -136,6 +138,14 @@ public partial class BookService(IBookRepository bookRepository,
             await _unitOfWork.RollbackAsync();
             throw;
         }
+    }
+
+    private Task<Book?> FindBySlugForSwapAsync(string? slug)
+    {
+        if (string.IsNullOrWhiteSpace(slug))
+            return Task.FromResult<Book?>(null);
+
+        return _context.Books.SingleOrDefaultAsync(book => book.Slug == slug);
     }
 
     public override async Task<PagedList<Book>> GetAsync<TKey>(

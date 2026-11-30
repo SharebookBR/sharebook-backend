@@ -148,7 +148,11 @@ public class BookController(IBookService bookService,
     [AuthorizationFilter(Permissions.Permission.ApproveBook)]
     public async Task<Result> SwapSlugsAsync([FromBody] SwapBookSlugsVM model)
     {
-        await _service.SwapSlugsAsync(model.FirstBookId, model.SecondBookId);
+        await _service.SwapSlugsAsync(
+            model.FirstBookId,
+            model.SecondBookId,
+            model.FirstSlug,
+            model.SecondSlug);
         return new Result("Slugs trocados com sucesso.");
     }
 

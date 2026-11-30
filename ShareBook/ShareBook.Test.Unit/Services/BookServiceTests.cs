@@ -100,7 +100,7 @@ public class BookServiceTests
     }
 
     [Fact]
-    public async Task SwapSlugsAsync_ShouldSwapOnlyTheSlugs()
+    public async Task SwapSlugsAsync_ShouldSwapOnlyTheSlugs_WhenLegacyBookIsResolvedBySlug()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
@@ -144,7 +144,7 @@ public class BookServiceTests
 
         var service = CreateService(new BookRepository(context), context, new UnitOfWork(context));
 
-        await service.SwapSlugsAsync(historicalBook.Id, campaignBook.Id);
+        await service.SwapSlugsAsync(Guid.NewGuid(), campaignBook.Id, historicalBook.Slug);
 
         context.ChangeTracker.Clear();
         var updatedHistorical = await context.Books.SingleAsync(book => book.Id == historicalBook.Id);
