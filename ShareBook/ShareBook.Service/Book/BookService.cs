@@ -92,6 +92,52 @@ public partial class BookService(IBookRepository bookRepository,
         return false;
     }
 
+    public async Task SwapSlugsAsync(Guid firstBookId, Guid secondBookId)
+    {
+        if (firstBookId == Guid.Empty || secondBookId == Guid.Empty)
+            throw new ShareBookException("Informe os dois livros para trocar os slugs.");
+
+        if (firstBookId == secondBookId)
+            throw new ShareBookException("A troca de slug exige dois livros diferentes.");
+
+        await _unitOfWork.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        try
+        {
+            var firstBook = await _repository.FindAsync(firstBookId);
+            var secondBook = await _repository.FindAsync(secondBookId);
+
+            if (firstBook == null || secondBook == null)
+                throw new ShareBookException(ShareBookException.Error.NotFound);
+
+            if (string.IsNullOrWhiteSpace(firstBook.Slug) || string.IsNullOrWhiteSpace(secondBook.Slug))
+                throw new ShareBookException("Os dois livros precisam ter slug para a troca.");
+
+            if (firstBook.Slug.Equals(secondBook.Slug, StringComparison.OrdinalIgnoreCase))
+                throw new ShareBookException("Os dois livros já usam o mesmo slug.");
+
+            var firstSlug = firstBook.Slug;
+            var secondSlug = secondBook.Slug;
+
+            // O índice de slug é único e imediato. O valor temporário libera o slug
+            // do primeiro livro antes de atribuí-lo ao segundo, sem tocar nos demais campos.
+            firstBook.Slug = $"slug-swap-{Guid.NewGuid():N}";
+            await _context.SaveChangesAsync();
+
+            secondBook.Slug = firstSlug;
+            await _context.SaveChangesAsync();
+
+            firstBook.Slug = secondSlug;
+            await _context.SaveChangesAsync();
+
+            await _unitOfWork.CommitAsync();
+        }
+        catch
+        {
+            await _unitOfWork.RollbackAsync();
+            throw;
+        }
+    }
+
     public override async Task<PagedList<Book>> GetAsync<TKey>(
         Expression<Func<Book, bool>> filter,
         Expression<Func<Book, TKey>> order,
