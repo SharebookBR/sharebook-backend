@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using ShareBook.Domain;
 using ShareBook.Domain.Common;
+using ShareBook.Domain.Enums;
 using ShareBook.Domain.Validators;
 using ShareBook.Infra.CrossCutting.Identity.Interfaces;
 using ShareBook.Repository;
@@ -72,6 +73,69 @@ public class UserServiceTests
     private UserService CreateService(ApplicationDbContext context)
         => new UserService(userRepositoryMock.Object, bookRepositoryMock.Object, context, unitOfWorkMock.Object,
             new UserValidator(), mapperMock.Object, userEmailServiceMock.Object, recaptchaServiceMock.Object, configMock.Object, TimeProvider.System, currentUserAccessorMock.Object, onboardingJourneyServiceMock.Object);
+
+    #region Category affinity
+
+    [Fact]
+    public async Task CategoryAffinity_CombinesPrintedRequestsAndAuthenticatedEbookDownloads_WithoutDuplicates()
+    {
+        await using var context = CreateContext();
+        var category = new Category { Id = Guid.NewGuid(), Name = "Ficção" };
+        var requester = NewEmailUser("requester@example.com");
+        var downloader = NewEmailUser("downloader@example.com");
+        var both = NewEmailUser("both@example.com");
+        var unsubscribed = NewEmailUser("unsubscribed@example.com", allowSendingEmail: false);
+        var printed = NewBook(category, BookType.Printed);
+        var ebook = NewBook(category, BookType.Eletronic);
+
+        context.AddRange(category, requester, downloader, both, unsubscribed, printed, ebook);
+        await context.SaveChangesAsync();
+
+        context.BookUser.AddRange(
+            new BookUser { BookId = printed.Id, UserId = requester.Id },
+            new BookUser { BookId = printed.Id, UserId = both.Id });
+        context.BookDownloadEvents.AddRange(
+            new BookDownloadEvent { BookId = ebook.Id, UserId = downloader.Id },
+            new BookDownloadEvent { BookId = ebook.Id, UserId = both.Id },
+            new BookDownloadEvent { BookId = ebook.Id, UserId = null },
+            new BookDownloadEvent { BookId = ebook.Id, UserId = unsubscribed.Id });
+        await context.SaveChangesAsync();
+
+        userRepositoryMock.Setup(repo => repo.Get()).Returns(context.Users);
+
+        var users = await CreateService(context).GetByBookCategoryAffinityAsync(category.Id);
+
+        Assert.Equal(3, users.Count);
+        Assert.Contains(users, user => user.Id == requester.Id);
+        Assert.Contains(users, user => user.Id == downloader.Id);
+        Assert.Contains(users, user => user.Id == both.Id);
+        Assert.DoesNotContain(users, user => user.Id == unsubscribed.Id);
+    }
+
+    private static User NewEmailUser(string email, bool allowSendingEmail = true) => new()
+    {
+        Id = Guid.NewGuid(),
+        Name = email,
+        Email = email,
+        Password = "password",
+        PasswordSalt = "salt",
+        AllowSendingEmail = allowSendingEmail
+    };
+
+    private static Book NewBook(Category category, BookType type) => new()
+    {
+        Id = Guid.NewGuid(),
+        Title = $"Livro {Guid.NewGuid():N}",
+        Author = "Autor",
+        Slug = $"livro-{Guid.NewGuid():N}",
+        ImageSlug = $"capa-{Guid.NewGuid():N}.jpg",
+        Category = category,
+        CategoryId = category.Id,
+        Type = type,
+        Status = BookStatus.Available
+    };
+
+    #endregion
 
     #region Register User
 

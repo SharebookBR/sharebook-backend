@@ -33,6 +33,7 @@ public class UserService(IUserRepository userRepository, IBookRepository bookRep
     IRecaptchaService recaptchaService, IConfiguration config, TimeProvider timeProvider, ICurrentUserAccessor currentUserAccessor,
     IOnboardingJourneyService onboardingJourneyService) : BaseService<User>(context, unitOfWork, validator), IUserService
 {
+    private readonly ApplicationDbContext _context = context;
     private readonly IUserRepository _userRepository = userRepository;
     private readonly IBookRepository _bookRepository = bookRepository;
     private readonly IUserEmailService _userEmailService = userEmailService;
@@ -299,8 +300,13 @@ public class UserService(IUserRepository userRepository, IBookRepository bookRep
         return user;
     }
 
-    public async Task<IList<User>> GetBySolicitedBookCategoryAsync(Guid bookCategoryId) =>
-        await _userRepository.Get().Where(u => u.AllowSendingEmail && u.BookUsers.Any(bu => bu.Book.CategoryId == bookCategoryId)).ToListAsync();
+    public async Task<IList<User>> GetByBookCategoryAffinityAsync(Guid bookCategoryId) =>
+        await _userRepository.Get()
+            .Where(u => u.AllowSendingEmail &&
+                (u.BookUsers.Any(bu => bu.Book.CategoryId == bookCategoryId)
+                 || _context.BookDownloadEvents.Any(download =>
+                     download.UserId == u.Id && download.Book.CategoryId == bookCategoryId)))
+            .ToListAsync();
 
     public string GenerateUnsubscribeToken(Guid userId)
     {

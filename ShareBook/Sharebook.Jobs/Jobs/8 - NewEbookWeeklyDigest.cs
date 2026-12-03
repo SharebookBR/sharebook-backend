@@ -8,9 +8,12 @@ using ShareBook.Repository;
 using ShareBook.Service;
 using ShareBook.Service.AwsSqs;
 using ShareBook.Service.AwsSqs.Dto;
+using ShareBook.Service.Upload;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Net;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -24,6 +27,7 @@ public class NewEbookWeeklyDigest : GenericJob, IJob
     private readonly IUserService _userService;
     private readonly IConfiguration _configuration;
     private readonly IEmailTemplate _emailTemplate;
+    private readonly IUploadService _uploadService;
 
     public NewEbookWeeklyDigest(
         IJobHistoryRepository jobHistoryRepo,
@@ -32,6 +36,7 @@ public class NewEbookWeeklyDigest : GenericJob, IJob
         IUserService userService,
         IConfiguration configuration,
         IEmailTemplate emailTemplate,
+        IUploadService uploadService,
         ILoggerFactory loggerFactory,
         TimeProvider timeProvider) : base(jobHistoryRepo, loggerFactory, timeProvider)
     {
@@ -48,6 +53,7 @@ public class NewEbookWeeklyDigest : GenericJob, IJob
         _userService = userService;
         _configuration = configuration;
         _emailTemplate = emailTemplate;
+        _uploadService = uploadService;
     }
 
     public override async Task<JobHistory> WorkAsync()
@@ -77,18 +83,32 @@ public class NewEbookWeeklyDigest : GenericJob, IJob
             };
         }
 
-        var userEbooks = new Dictionary<Guid, (User User, List<Book> Ebooks)>();
+        // "Em breve" complementa o digest de novidades disponíveis; não é motivo para disparar
+        // uma newsletter sem títulos que a pessoa já possa ler.
+        var upcomingEbooks = await _bookRepository.Get()
+            .Include(b => b.Category)
+            .Where(b => b.Type == BookType.Eletronic
+                     && b.Status == BookStatus.Scheduled
+                     && b.ReleaseDate.HasValue
+                     && b.ReleaseDate.Value >= DateOnly.FromDateTime(DateTime.Today))
+            .OrderBy(b => b.ReleaseDate)
+            .ThenBy(b => b.Title)
+            .Take(2)
+            .ToListAsync();
+
+        var userEbooks = new Dictionary<Guid, (User User, List<Book> Ebooks, List<Book> UpcomingEbooks)>();
         var usersByCategory = new Dictionary<Guid, IList<User>>();
         var categoryAudienceCount = new Dictionary<Guid, int>();
 
         var distinctCategoryIds = newEbooks
+            .Concat(upcomingEbooks)
             .Select(e => e.CategoryId)
             .Distinct()
             .ToList();
 
         foreach (var categoryId in distinctCategoryIds)
         {
-            var interestedUsers = await _userService.GetBySolicitedBookCategoryAsync(categoryId);
+            var interestedUsers = await _userService.GetByBookCategoryAffinityAsync(categoryId);
             usersByCategory[categoryId] = interestedUsers;
             categoryAudienceCount[categoryId] = interestedUsers.Count;
         }
@@ -112,13 +132,33 @@ public class NewEbookWeeklyDigest : GenericJob, IJob
             foreach (var user in interestedUsers)
             {
                 if (!userEbooks.ContainsKey(user.Id))
-                    userEbooks[user.Id] = (user, new List<Book>());
+                    userEbooks[user.Id] = (user, new List<Book>(), new List<Book>());
 
                 userEbooks[user.Id].Ebooks.Add(ebook);
             }
         }
 
-        if (!userEbooks.Any())
+        foreach (var ebook in upcomingEbooks)
+        {
+            usersByCategory.TryGetValue(ebook.CategoryId, out var interestedUsers);
+            interestedUsers ??= Array.Empty<User>();
+
+            foreach (var user in interestedUsers)
+            {
+                if (!userEbooks.ContainsKey(user.Id))
+                    userEbooks[user.Id] = (user, new List<Book>(), new List<Book>());
+
+                userEbooks[user.Id].UpcomingEbooks.Add(ebook);
+            }
+        }
+
+        // A seção de pré-lançamento é complementar: ninguém recebe este digest apenas
+        // porque há um título agendado na sua categoria.
+        var recipients = userEbooks.Values
+            .Where(entry => entry.Ebooks.Any())
+            .ToList();
+
+        if (!recipients.Any())
         {
             Logger.LogWarning("{Job} nenhum usuario interessado nas categorias dos ebooks novos.", JobName);
             return new JobHistory()
@@ -132,7 +172,7 @@ public class NewEbookWeeklyDigest : GenericJob, IJob
         var frontendUrl = _configuration["ServerSettings:FrontendUrl"]!;
         var totalRecipients = 0;
 
-        foreach (var (_, entry) in userEbooks)
+        foreach (var entry in recipients)
         {
             if (!EmailAddressValidator.IsValid(entry.User.Email))
             {
@@ -147,6 +187,7 @@ public class NewEbookWeeklyDigest : GenericJob, IJob
                 : string.Empty;
 
             var ebookListHtml = BuildEbookListHtml(selectedEbooks, frontendUrl);
+            var upcomingEbooksSectionHtml = BuildUpcomingEbooksSectionHtml(entry.UpcomingEbooks, frontendUrl);
             var unsubscribeToken = _userService.GenerateUnsubscribeToken(entry.User.Id);
             var unsubscribeUrl = $"{frontendUrl}/descadastrar?userId={entry.User.Id}&token={unsubscribeToken}";
 
@@ -162,6 +203,7 @@ public class NewEbookWeeklyDigest : GenericJob, IJob
                 EbookCountMessage = ebookCountMsg,
                 EbookListHtml = ebookListHtml,
                 AdditionalEbooksMessage = additionalEbooksMessage,
+                UpcomingEbooksSectionHtml = upcomingEbooksSectionHtml,
                 FrontendUrl = frontendUrl,
                 UnsubscribeUrl = unsubscribeUrl
             };
@@ -184,7 +226,7 @@ public class NewEbookWeeklyDigest : GenericJob, IJob
 
         var ebooksWithAudience = newEbooks.Count - ebooksWithoutAudience;
         var averageEbooksPerDigest = totalRecipients > 0
-            ? Math.Round(userEbooks.Values.Average(x => x.Ebooks.Count), 2)
+            ? Math.Round(recipients.Average(x => x.Ebooks.Count), 2)
             : 0;
 
         var topCategories = newEbooks
@@ -205,6 +247,7 @@ public class NewEbookWeeklyDigest : GenericJob, IJob
         {
             $"Janela: desde {since:yyyy-MM-dd}.",
             $"Ebooks novos: {newEbooks.Count}.",
+            $"Ebooks em breve incluídos: {upcomingEbooks.Count}.",
             $"Categorias distintas: {distinctCategoryIds.Count}.",
             $"Ebooks com audiencia: {ebooksWithAudience}.",
             $"Ebooks sem audiencia: {ebooksWithoutAudience}.",
@@ -277,6 +320,45 @@ public class NewEbookWeeklyDigest : GenericJob, IJob
                 </td>
             </tr>");
         }
+        return sb.ToString();
+    }
+
+    private string BuildUpcomingEbooksSectionHtml(List<Book> ebooks, string frontendUrl)
+    {
+        if (!ebooks.Any())
+            return string.Empty;
+
+        var culture = CultureInfo.GetCultureInfo("pt-BR");
+        var sb = new StringBuilder(@"<section style=""margin:36px 0 0;padding-top:28px;border-top:1px solid #e8e8e8;"">
+            <h3 style=""color:#222;font-size:21px;line-height:1.35;margin:0 0 10px;"">Em breve</h3>
+            <p style=""font-size:16px;color:#757575;margin:0 0 16px;"">Estes livros ainda não estão disponíveis para leitura. Peça o aviso e nós te escrevemos no dia da liberação.</p>");
+
+        foreach (var ebook in ebooks.OrderBy(b => b.ReleaseDate).ThenBy(b => b.Title))
+        {
+            var releaseDate = ebook.ReleaseDate!.Value.ToDateTime(TimeOnly.MinValue)
+                .ToString("d 'de' MMMM", culture);
+            var coverUrl = _uploadService.GetImageUrl(ebook.ImageSlug ?? string.Empty, "Books", ebook.ImageVersion);
+            var bookUrl = $"{frontendUrl}/livros/{Uri.EscapeDataString(ebook.Slug ?? string.Empty)}";
+            var title = WebUtility.HtmlEncode(ebook.Title);
+            var author = WebUtility.HtmlEncode(ebook.Author);
+            var coverHtml = string.IsNullOrWhiteSpace(coverUrl)
+                ? string.Empty
+                : $@"<td style=""width:72px;padding:0 14px 14px 0;vertical-align:top;""><img src=""{WebUtility.HtmlEncode(coverUrl)}"" alt=""Capa de {title}"" width=""58"" style=""display:block;border-radius:3px;"" /></td>";
+
+            sb.Append($@"<table width=""100%"" cellpadding=""0"" cellspacing=""0"" border=""0"" style=""margin:16px 0;"">
+                <tr>
+                    {coverHtml}
+                    <td style=""padding:0 0 14px;vertical-align:top;"">
+                        <a href=""{bookUrl}"" style=""color:#009FC7;font-weight:bold;text-decoration:none;font-size:16px;"">{title}</a><br>
+                        <span style=""color:#757575;font-size:14px;"">{author}</span><br>
+                        <strong style=""color:#222;font-size:14px;"">Disponível em {releaseDate}</strong><br>
+                        <a href=""{bookUrl}"" style=""color:#009FC7;font-weight:bold;text-decoration:none;font-size:14px;"">Quero ser avisado</a>
+                    </td>
+                </tr>
+            </table>");
+        }
+
+        sb.Append("</section>");
         return sb.ToString();
     }
 }

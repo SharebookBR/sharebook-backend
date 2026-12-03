@@ -76,7 +76,7 @@ public class NewBookGetInterestedUsers : GenericJob, IJob
 
         foreach (var book in newBooks)
         {
-            var interestedUsers = await _userService.GetBySolicitedBookCategoryAsync(book.CategoryId);
+            var interestedUsers = await _userService.GetByBookCategoryAffinityAsync(book.CategoryId);
 
             foreach (var user in interestedUsers)
             {
