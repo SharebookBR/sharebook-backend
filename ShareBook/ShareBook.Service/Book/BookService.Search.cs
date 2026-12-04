@@ -257,7 +257,7 @@ public partial class BookService
         var candidates = await GetRecommendationCandidatesAsync();
 
         IReadOnlyList<Guid> rankedIds = BookRecommendationRanker
-            .Rank(source, candidates, limit)
+            .Rank(source, candidates, limit, TodaySaoPaulo())
             .Select(book => book.Id)
             .ToList();
 

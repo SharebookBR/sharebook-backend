@@ -3,6 +3,7 @@ using ShareBook.Domain.Enums;
 using ShareBook.Service;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Xunit;
 
 namespace ShareBook.Test.Unit.Services;
@@ -122,6 +123,71 @@ public class BookRecommendationRankerTests
         Assert.Equal("A Jornada", result[0].Title);
         Assert.DoesNotContain(result, book => book.Title == "A Jornada - edição especial");
         Assert.DoesNotContain(result, book => book.Title == "A Jornada Ilustrada");
+    }
+
+    [Fact]
+    public void Rank_EquivalentScheduledBooks_ShouldPreferTheSoonestRelease()
+    {
+        var today = new DateOnly(2026, 12, 4);
+        var source = Book(
+            "Jogos Vorazes Amanhecer na Colheita",
+            "Suzanne Collins",
+            "Panem e os Jogos Vorazes.",
+            BookStatus.Canceled,
+            BookType.Printed);
+        var fartherPrelaunch = Book(
+            "Amanhecer na Colheita",
+            "Suzanne Collins",
+            "Panem e os Jogos Vorazes.",
+            BookStatus.Scheduled,
+            BookType.Printed);
+        fartherPrelaunch.ReleaseDate = today.AddDays(74);
+        var nearerPrelaunch = Book(
+            "Jogos Vorazes",
+            "Suzanne Collins",
+            "Panem e os Jogos Vorazes.",
+            BookStatus.Scheduled,
+            BookType.Printed);
+        nearerPrelaunch.ReleaseDate = today.AddDays(12);
+
+        var result = BookRecommendationRanker.Rank(
+            source,
+            new[] { fartherPrelaunch, nearerPrelaunch },
+            today: today);
+
+        Assert.Equal(new[] { nearerPrelaunch.Id, fartherPrelaunch.Id }, result.Select(book => book.Id));
+    }
+
+    [Fact]
+    public void Rank_EquivalentAvailableBook_ShouldComeBeforePrelaunch()
+    {
+        var today = new DateOnly(2026, 12, 4);
+        var source = Book(
+            "Jogos Vorazes Amanhecer na Colheita",
+            "Suzanne Collins",
+            "Panem e os Jogos Vorazes.",
+            BookStatus.Canceled,
+            BookType.Printed);
+        var availableCopy = Book(
+            "Jogos Vorazes",
+            "Suzanne Collins",
+            "Panem e os Jogos Vorazes.",
+            BookStatus.Available,
+            BookType.Printed);
+        var prelaunch = Book(
+            "Amanhecer na Colheita",
+            "Suzanne Collins",
+            "Panem e os Jogos Vorazes.",
+            BookStatus.Scheduled,
+            BookType.Printed);
+        prelaunch.ReleaseDate = today.AddDays(1);
+
+        var result = BookRecommendationRanker.Rank(
+            source,
+            new[] { prelaunch, availableCopy },
+            today: today);
+
+        Assert.Equal(new[] { availableCopy.Id, prelaunch.Id }, result.Select(book => book.Id));
     }
 
     private Book Book(

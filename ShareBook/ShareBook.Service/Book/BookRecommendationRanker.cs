@@ -19,7 +19,11 @@ public static class BookRecommendationRanker
         "um", "uma", "uns", "umas"
     };
 
-    public static IReadOnlyList<Book> Rank(Book source, IEnumerable<Book> candidates, int limit = 6)
+    public static IReadOnlyList<Book> Rank(
+        Book source,
+        IEnumerable<Book> candidates,
+        int limit = 6,
+        DateOnly? today = null)
     {
         if (source == null || candidates == null || limit <= 0)
             return Array.Empty<Book>();
@@ -39,13 +43,15 @@ public static class BookRecommendationRanker
         var documentCount = allBooks.Count;
         var sourceVector = ApplyInverseDocumentFrequency(rawVectors[source.Id], documentFrequency, documentCount);
         var sourceTitleTokens = Tokenize(source.Title).ToHashSet(StringComparer.Ordinal);
+        var referenceDate = today ?? DateOnly.FromDateTime(DateTime.UtcNow);
 
         var ranked = candidateList
             .Select(book => new RankedBook(
                 book,
                 Score(source, book, sourceVector,
                     ApplyInverseDocumentFrequency(rawVectors[book.Id], documentFrequency, documentCount),
-                    sourceTitleTokens)))
+                    sourceTitleTokens,
+                    referenceDate)))
             .OrderByDescending(item => item.Score)
             .ThenByDescending(item => item.Book.CreationDate)
             .ThenBy(item => item.Book.Id)
@@ -59,10 +65,18 @@ public static class BookRecommendationRanker
         Book candidate,
         IReadOnlyDictionary<string, double> sourceVector,
         IReadOnlyDictionary<string, double> candidateVector,
-        HashSet<string> sourceTitleTokens)
+        HashSet<string> sourceTitleTokens,
+        DateOnly today)
     {
         if (IsEquivalentWork(source, candidate))
-            return 1000d + CosineSimilarity(sourceVector, candidateVector);
+        {
+            // Uma cópia solicitável vem antes da que ainda está em pré-lançamento.
+            // Entre pré-lançamentos equivalentes, a liberação mais próxima ganha.
+            var equivalentAvailabilityScore = candidate.Status == BookStatus.Available ? 2000d : 1000d;
+            return equivalentAvailabilityScore
+                + CosineSimilarity(sourceVector, candidateVector)
+                + ScheduledReleaseProximityBonus(candidate, today, 100d);
+        }
 
         var score = CosineSimilarity(sourceVector, candidateVector) * 100d;
 
@@ -83,7 +97,25 @@ public static class BookRecommendationRanker
         if (source.Type == BookType.Printed && candidate.Type == BookType.Eletronic)
             score += 2d;
 
+        // Fora da equivalência, lançamento próximo só desempata afinidades parecidas;
+        // não deve fazer uma recomendação fraca ultrapassar uma realmente relevante.
+        score += ScheduledReleaseProximityBonus(candidate, today, 3d);
+
         return score;
+    }
+
+    private static double ScheduledReleaseProximityBonus(Book candidate, DateOnly today, double maximumBonus)
+    {
+        if (candidate.Status != BookStatus.Scheduled || !candidate.ReleaseDate.HasValue)
+            return 0d;
+
+        const int bonusWindowDays = 90;
+        var daysUntilRelease = candidate.ReleaseDate.Value.DayNumber - today.DayNumber;
+        if (daysUntilRelease <= 0)
+            return maximumBonus;
+
+        var remainingWeight = 1d - Math.Min(daysUntilRelease, bonusWindowDays) / (double)bonusWindowDays;
+        return maximumBonus * remainingWeight;
     }
 
     private static IReadOnlyList<Book> Diversify(IReadOnlyList<RankedBook> ranked, int limit)
