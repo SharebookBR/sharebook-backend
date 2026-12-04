@@ -293,11 +293,12 @@ public partial class BookService
     }
 
     // Só os campos que o BookRecommendationRanker usa; evita materializar o livro inteiro (e o
-    // doador) para milhares de candidatos.
+    // doador) para milhares de candidatos. Livros em pré-lançamento também são descobríveis:
+    // a PDP permite registrar interesse antes da liberação.
     private async Task<IReadOnlyList<Book>> LoadRecommendationCandidatesAsync()
         => await _repository.Get()
             .AsNoTracking()
-            .Where(book => book.Status == BookStatus.Available)
+            .Where(book => book.Status == BookStatus.Available || book.Status == BookStatus.Scheduled)
             .Select(book => new Book
             {
                 Id = book.Id,

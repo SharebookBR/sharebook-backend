@@ -85,16 +85,19 @@ public class BookRecommendationRankerTests
     }
 
     [Fact]
-    public void Rank_ShouldOnlyReturnAvailableBooksAndExcludeCurrentBook()
+    public void Rank_ShouldReturnAvailableAndScheduledBooksAndExcludeCurrentBook()
     {
         var source = Book("Origem", "Autor", "Aventura", BookStatus.Available, BookType.Printed);
         var available = Book("Disponível", "Outro", "Aventura", BookStatus.Available, BookType.Printed);
+        var scheduled = Book("Em breve", "Outra", "Aventura", BookStatus.Scheduled, BookType.Printed);
         var sent = Book("Já doado", "Outro", "Aventura", BookStatus.Sent, BookType.Printed);
 
-        var result = BookRecommendationRanker.Rank(source, new[] { source, sent, available });
+        var result = BookRecommendationRanker.Rank(source, new[] { source, sent, scheduled, available });
 
-        var selected = Assert.Single(result);
-        Assert.Equal(available.Id, selected.Id);
+        Assert.Equal(2, result.Count);
+        Assert.Contains(result, book => book.Id == available.Id);
+        Assert.Contains(result, book => book.Id == scheduled.Id);
+        Assert.DoesNotContain(result, book => book.Id == sent.Id);
     }
 
     [Fact]

@@ -25,7 +25,9 @@ public static class BookRecommendationRanker
             return Array.Empty<Book>();
 
         var candidateList = candidates
-            .Where(book => book != null && book.Id != source.Id && book.Status == BookStatus.Available)
+            .Where(book => book != null
+                && book.Id != source.Id
+                && (book.Status == BookStatus.Available || book.Status == BookStatus.Scheduled))
             .ToList();
 
         if (candidateList.Count == 0)

@@ -79,6 +79,19 @@ public class BookRecommendationsCacheTests
     }
 
     [Fact]
+    public async Task Recommendations_IncludeScheduledBooks()
+    {
+        await using var context = NewContext();
+        var source = await AddBookAsync(context, "Jogos Vorazes: Amanhecer na Colheita", "Suzanne Collins");
+        var prelaunch = await AddBookAsync(context, "Jogos Vorazes", "Suzanne Collins", BookStatus.Scheduled);
+        var service = CreateService(context, memoryCache: null);
+
+        var recommendations = await service.GetRecommendationsAsync(source.Id);
+
+        Assert.Contains(recommendations, book => book.Id == prelaunch.Id);
+    }
+
+    [Fact]
     public async Task Recommendations_ForUnknownBook_ThrowsNotFound()
     {
         await using var context = NewContext();
@@ -92,14 +105,18 @@ public class BookRecommendationsCacheTests
     private static ApplicationDbContext NewContext()
         => new(new DbContextOptionsBuilder<ApplicationDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
 
-    private async Task<Book> AddBookAsync(ApplicationDbContext context, string title, string author)
+    private async Task<Book> AddBookAsync(
+        ApplicationDbContext context,
+        string title,
+        string author,
+        BookStatus status = BookStatus.Available)
     {
         var book = BookMock.GetLordTheRings();
         book.Id = Guid.NewGuid();
         book.Title = title;
         book.Author = author;
         book.Synopsis = $"{title} de {author}, aventura de fantasia épica.";
-        book.Status = BookStatus.Available;
+        book.Status = status;
         book.Type = BookType.Eletronic;
         book.Category = category;
         book.CategoryId = category.Id;
