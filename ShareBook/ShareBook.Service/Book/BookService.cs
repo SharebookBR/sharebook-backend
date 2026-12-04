@@ -117,19 +117,7 @@ public partial class BookService(IBookRepository bookRepository,
             if (firstBook.Slug.Equals(secondBook.Slug, StringComparison.OrdinalIgnoreCase))
                 throw new ShareBookException("Os dois livros já usam o mesmo slug.");
 
-            var firstCurrentSlug = firstBook.Slug;
-            var secondCurrentSlug = secondBook.Slug;
-
-            // O índice de slug é único e imediato. O valor temporário libera o slug
-            // do primeiro livro antes de atribuí-lo ao segundo, sem tocar nos demais campos.
-            firstBook.Slug = $"slug-swap-{Guid.NewGuid():N}";
-            await _context.SaveChangesAsync();
-
-            secondBook.Slug = firstCurrentSlug;
-            await _context.SaveChangesAsync();
-
-            firstBook.Slug = secondCurrentSlug;
-            await _context.SaveChangesAsync();
+            await SwapTrackedBookSlugsAsync(firstBook, secondBook);
 
             await _unitOfWork.CommitAsync();
         }
@@ -146,6 +134,23 @@ public partial class BookService(IBookRepository bookRepository,
             return Task.FromResult<Book?>(null);
 
         return _context.Books.SingleOrDefaultAsync(book => book.Slug == slug);
+    }
+
+    private async Task SwapTrackedBookSlugsAsync(Book firstBook, Book secondBook)
+    {
+        var firstCurrentSlug = firstBook.Slug!;
+        var secondCurrentSlug = secondBook.Slug!;
+
+        // O índice de slug é único e imediato. O valor temporário libera o slug
+        // do primeiro livro antes de atribuí-lo ao segundo, sem tocar nos demais campos.
+        firstBook.Slug = $"slug-swap-{Guid.NewGuid():N}";
+        await _context.SaveChangesAsync();
+
+        secondBook.Slug = firstCurrentSlug;
+        await _context.SaveChangesAsync();
+
+        firstBook.Slug = secondCurrentSlug;
+        await _context.SaveChangesAsync();
     }
 
     public override async Task<PagedList<Book>> GetAsync<TKey>(
@@ -187,29 +192,79 @@ public partial class BookService(IBookRepository bookRepository,
         var nowUtc = _timeProvider.GetUtcNow().UtcDateTime;
         var isScheduled = releaseDate.HasValue && releaseDate.Value > TodaySaoPaulo();
 
-        book.ApprovedAt = nowUtc;
-
-        if (isScheduled)
+        await _unitOfWork.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        try
         {
-            // Para livro físico, a data de escolha informada pelo admin tem prioridade; sem ela,
-            // nasce com o calendário do lançamento. Livro digital não tem etapa de escolha.
-            book.Status = BookStatus.Scheduled;
-            book.ReleaseDate = releaseDate;
+            book.ApprovedAt = nowUtc;
+
+            if (isScheduled)
+            {
+                // Para livro físico, a data de escolha informada pelo admin tem prioridade; sem ela,
+                // nasce com o calendário do lançamento. Livro digital não tem etapa de escolha.
+                book.Status = BookStatus.Scheduled;
+                book.ReleaseDate = releaseDate;
+                book.ChooseDate = book.IsEbook()
+                    ? null
+                    : chooseDate?.Date ?? DecisionDateForMonthlyRelease(releaseDate.Value);
+
+                await PromoteCopyToPrimarySlugAsync(book);
+                await PersistBookUpdateAsync(book);
+                await _unitOfWork.CommitAsync();
+                return;
+            }
+
+            book.Status = BookStatus.Available;
+            book.ReleaseDate = null;
             book.ChooseDate = book.IsEbook()
                 ? null
-                : chooseDate?.Date ?? DecisionDateForMonthlyRelease(releaseDate.Value);
+                : chooseDate?.Date ?? DateTime.Today.AddDays(daysInShowcase);
+
+            await PromoteCopyToPrimarySlugAsync(book);
             await PersistBookUpdateAsync(book);
-            return;
+            await _unitOfWork.CommitAsync();
+        }
+        catch
+        {
+            await _unitOfWork.RollbackAsync();
+            throw;
         }
 
-        book.Status = BookStatus.Available;
-        book.ReleaseDate = null;
-        book.ChooseDate = book.IsEbook()
-            ? null
-            : chooseDate?.Date ?? DateTime.Today.AddDays(daysInShowcase);
-        await PersistBookUpdateAsync(book);
-
         await NotifyBookAvailableAsync(book);
+    }
+
+    private async Task PromoteCopyToPrimarySlugAsync(Book approvedBook)
+    {
+        if (!TryGetPrimarySlug(approvedBook.Slug, out var primarySlug))
+            return;
+
+        var currentPrimaryBook = await _context.Books
+            .SingleOrDefaultAsync(book => book.Slug == primarySlug);
+        if (currentPrimaryBook == null)
+            return;
+
+        // "Em breve" não pode esconder uma cópia que já pode ser solicitada.
+        if (approvedBook.Status == BookStatus.Scheduled && currentPrimaryBook.Status == BookStatus.Available)
+            return;
+
+        await SwapTrackedBookSlugsAsync(approvedBook, currentPrimaryBook);
+    }
+
+    private static bool TryGetPrimarySlug(string? slug, out string primarySlug)
+    {
+        primarySlug = string.Empty;
+        if (string.IsNullOrWhiteSpace(slug))
+            return false;
+
+        var copyMarker = slug.LastIndexOf("_copy", StringComparison.Ordinal);
+        if (copyMarker <= 0)
+            return false;
+
+        var copyNumber = slug[(copyMarker + "_copy".Length)..];
+        if (!int.TryParse(copyNumber, out var parsedCopyNumber) || parsedCopyNumber < 1)
+            return false;
+
+        primarySlug = slug[..copyMarker];
+        return true;
     }
 
     public async Task RejectPendingDonationAsync(Guid bookId, string reason, string rejectedBy)

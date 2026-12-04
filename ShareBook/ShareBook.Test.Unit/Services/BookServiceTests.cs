@@ -158,6 +158,100 @@ public class BookServiceTests
     }
 
     [Fact]
+    public async Task ApproveAsync_ShouldPromoteApprovedCopyToPrimarySlug()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseSqlite(connection)
+            .Options;
+        await using var context = new ApplicationDbContext(options);
+        await context.Database.EnsureCreatedAsync();
+
+        var category = new Category { Name = "Ficção científica" };
+        var formerPrimary = new Book
+        {
+            Title = "Jogos Vorazes legado",
+            Author = "Suzanne Collins",
+            Slug = "jogos-vorazes",
+            ImageSlug = "jogos-vorazes.jpeg",
+            Status = BookStatus.Received,
+            Category = category
+        };
+        var approvedCopy = new Book
+        {
+            Title = "Jogos Vorazes",
+            Author = "Suzanne Collins",
+            Slug = "jogos-vorazes_copy1",
+            ImageSlug = "jogos-vorazes_copy1.jpg",
+            Status = BookStatus.WaitingApproval,
+            Category = category
+        };
+        context.Books.AddRange(formerPrimary, approvedCopy);
+        await context.SaveChangesAsync();
+
+        configurationMock.Setup(configuration => configuration["SharebookSettings:DaysInShowcase"]).Returns("10");
+        var service = CreateService(new BookRepository(context), context, new UnitOfWork(context));
+
+        await service.ApproveAsync(approvedCopy.Id, DateTime.UtcNow.AddDays(10));
+
+        context.ChangeTracker.Clear();
+        var updatedFormerPrimary = await context.Books.SingleAsync(book => book.Id == formerPrimary.Id);
+        var updatedApprovedCopy = await context.Books.SingleAsync(book => book.Id == approvedCopy.Id);
+
+        Assert.Equal("jogos-vorazes_copy1", updatedFormerPrimary.Slug);
+        Assert.Equal("jogos-vorazes", updatedApprovedCopy.Slug);
+        Assert.Equal(BookStatus.Available, updatedApprovedCopy.Status);
+    }
+
+    [Fact]
+    public async Task ApproveAsync_ShouldKeepAvailablePrimaryWhenNewCopyIsScheduled()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseSqlite(connection)
+            .Options;
+        await using var context = new ApplicationDbContext(options);
+        await context.Database.EnsureCreatedAsync();
+
+        var category = new Category { Name = "Ficção científica" };
+        var availablePrimary = new Book
+        {
+            Title = "Jogos Vorazes",
+            Author = "Suzanne Collins",
+            Slug = "jogos-vorazes",
+            ImageSlug = "jogos-vorazes.jpg",
+            Status = BookStatus.Available,
+            Category = category
+        };
+        var scheduledCopy = new Book
+        {
+            Title = "Jogos Vorazes",
+            Author = "Suzanne Collins",
+            Slug = "jogos-vorazes_copy1",
+            ImageSlug = "jogos-vorazes_copy1.jpg",
+            Status = BookStatus.WaitingApproval,
+            Category = category
+        };
+        context.Books.AddRange(availablePrimary, scheduledCopy);
+        await context.SaveChangesAsync();
+
+        configurationMock.Setup(configuration => configuration["SharebookSettings:DaysInShowcase"]).Returns("10");
+        var service = CreateService(new BookRepository(context), context, new UnitOfWork(context));
+
+        await service.ApproveAsync(scheduledCopy.Id, releaseDate: DateOnly.FromDateTime(DateTime.UtcNow).AddDays(7));
+
+        context.ChangeTracker.Clear();
+        var updatedAvailablePrimary = await context.Books.SingleAsync(book => book.Id == availablePrimary.Id);
+        var updatedScheduledCopy = await context.Books.SingleAsync(book => book.Id == scheduledCopy.Id);
+
+        Assert.Equal("jogos-vorazes", updatedAvailablePrimary.Slug);
+        Assert.Equal("jogos-vorazes_copy1", updatedScheduledCopy.Slug);
+        Assert.Equal(BookStatus.Scheduled, updatedScheduledCopy.Status);
+    }
+
+    [Fact]
     public async Task GetNewest15EBooksAsync_ShouldOrderByApprovalDateWithCreationDateFallback()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
