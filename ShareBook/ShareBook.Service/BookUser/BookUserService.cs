@@ -200,7 +200,7 @@ public class BookUserService(
                 throw new ShareBookException(ShareBookException.Error.BadRequest, "As pessoas escolhidas precisam pertencer à fila encerrada e não ter sido atendidas antes.");
 
             foreach (var requester in selected)
-                requester.UpdateBookUser(DonationStatus.Donated, note.Trim());
+                requester.UpdateBookUser(DonationStatus.DonatedExtra, note.Trim());
 
             await _context.SaveChangesAsync();
             await _unitOfWork.CommitAsync();
@@ -347,7 +347,7 @@ public class BookUserService(
                                             .Where(x => x.BookId == bookId).ToListAsync();
 
         //obter apenas o ganhador
-        var winnerBookUser = bookUsers.FirstOrDefault(bu => bu.Status == DonationStatus.Donated);
+        var winnerBookUser = bookUsers.FirstOrDefault(bu => bu.Status.IsWinner());
         if (winnerBookUser == null)
             throw new ShareBookException(ShareBookException.Error.NotFound, "Nenhuma pessoa ganhadora encontrada para este livro.");
 

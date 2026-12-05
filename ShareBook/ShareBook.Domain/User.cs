@@ -93,7 +93,7 @@ public class User : BaseEntity
 
     public string Location() => Address!.City + "-" + Address.State;
 
-    public int TotalBooksWon() => BookUsers.Where(b => b.Status == DonationStatus.Donated).ToList().Count;
+    public int TotalBooksWon() => BookUsers.Count(b => b.Status.IsWinner());
 
     public int TotalBooksDonated() => BooksDonated.Count(b => b.Status == BookStatus.WaitingSend || b.Status == BookStatus.Sent || b.Status == BookStatus.Received);
 

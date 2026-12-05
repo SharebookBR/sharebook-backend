@@ -95,13 +95,13 @@ public class Book : BaseEntity
         => WinnerUsers().FirstOrDefault();
 
     public IEnumerable<User> WinnerUsers()
-        => BookUsers?.Where(x => x.Status == DonationStatus.Donated)
+        => BookUsers?.Where(x => x.Status.IsWinner())
             .Select(x => x.User)
             .Where(x => x != null)
             .ToList() ?? Enumerable.Empty<User>();
 
     public int WinnerCount()
-        => BookUsers?.Count(x => x.Status == DonationStatus.Donated) ?? 0;
+        => BookUsers?.Count(x => x.Status.IsWinner()) ?? 0;
 
     public int TotalInterested()
     {

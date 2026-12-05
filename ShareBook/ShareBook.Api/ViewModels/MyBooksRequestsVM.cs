@@ -14,8 +14,7 @@ public class MyBookRequestVM
     // apenas pra saber se ganhou ou não.
     public string Status { get; set; } = string.Empty;
 
-    // status da doação. (ex: aguardando envio, enviado, recebido)
-    // para saber sobre o envio.
+    // status da doação física. Vazio para uma entrega extra, que não herda a logística do exemplar original.
     public string BookStatus { get; set; } = string.Empty;
 
     public string? TrackingNumber { get; set; }

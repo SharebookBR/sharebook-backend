@@ -88,6 +88,20 @@ public class BookTests
     }
 
     [Fact]
+    public void ExtraWinnerIsCountedAsWinnerWithoutReplacingTheOriginalWinner()
+    {
+        var original = new BookUser { User = new User { Name = "Pessoa original" } };
+        original.UpdateBookUser(DonationStatus.Donated, "Escolha original");
+        var extra = new BookUser { User = new User { Name = "Pessoa extra" } };
+        extra.UpdateBookUser(DonationStatus.DonatedExtra, "Entrega comunitária");
+
+        var book = new Book { BookUsers = new List<BookUser> { original, extra } };
+
+        Assert.Equal(2, book.WinnerCount());
+        Assert.Equal("2 pessoas ganhadoras", book.WinnerName());
+    }
+
+    [Fact]
     public void BookTypeShouldBeEletronicWhenSetExplicitly()
     {
         var book = new Book() { Type = BookType.Eletronic };

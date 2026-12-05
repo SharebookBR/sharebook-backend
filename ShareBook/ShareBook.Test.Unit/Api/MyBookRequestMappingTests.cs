@@ -1,0 +1,41 @@
+using AutoMapper;
+using Microsoft.Extensions.Logging.Abstractions;
+using ShareBook.Api.AutoMapper;
+using ShareBook.Api.ViewModels;
+using ShareBook.Domain;
+using ShareBook.Domain.Enums;
+using Xunit;
+
+namespace ShareBook.Test.Unit.Api;
+
+public class MyBookRequestMappingTests
+{
+    private readonly IMapper _mapper;
+
+    public MyBookRequestMappingTests()
+    {
+        var configuration = new MapperConfiguration(options => options.AddProfile<DomainToViewModelMappingProfile>(), NullLoggerFactory.Instance);
+        _mapper = configuration.CreateMapper();
+    }
+
+    [Fact]
+    public void ExtraWinnerDoesNotReceiveOriginalDeliveryLogistics()
+    {
+        var request = new BookUser
+        {
+            Book = new Book
+            {
+                Title = "Livro compartilhado",
+                Status = BookStatus.Received,
+                TrackingNumber = "private-tracking-code"
+            }
+        };
+        request.UpdateBookUser(DonationStatus.DonatedExtra, "Entrega comunitária");
+
+        var result = _mapper.Map<MyBookRequestVM>(request);
+
+        Assert.Equal(DonationStatus.DonatedExtra.ToString(), result.Status);
+        Assert.Equal(string.Empty, result.BookStatus);
+        Assert.Null(result.TrackingNumber);
+    }
+}

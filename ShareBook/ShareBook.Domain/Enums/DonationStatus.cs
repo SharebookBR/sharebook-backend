@@ -19,5 +19,9 @@ public enum DonationStatus
     Canceled,
 
     [Description("Seleção refeita")]
-    SelectionReopened
+    SelectionReopened,
+
+    // Pessoa ganhadora de um exemplar adicional, sem reutilizar a logística do exemplar original.
+    [Description("Doado")]
+    DonatedExtra
 }

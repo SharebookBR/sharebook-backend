@@ -131,7 +131,7 @@ public partial class BookService
                 || (x.Author != null && x.Author.ToLower().Contains(normalizedSearch))
                 || (x.User != null && x.User.Name != null && x.User.Name.ToLower().Contains(normalizedSearch))
                 || x.BookUsers.Any(bu =>
-                    bu.Status == DonationStatus.Donated
+                    (bu.Status == DonationStatus.Donated || bu.Status == DonationStatus.DonatedExtra)
                     && bu.User != null
                     && bu.User.Name != null
                     && bu.User.Name.ToLower().Contains(normalizedSearch))
