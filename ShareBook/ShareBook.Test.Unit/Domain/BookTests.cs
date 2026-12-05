@@ -3,6 +3,7 @@ using ShareBook.Domain.Enums;
 using ShareBook.Helper;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Xunit;
 
 namespace ShareBook.Test.Unit.Domain;
@@ -69,6 +70,21 @@ public class BookTests
     {
         var book = new Book { Status = BookStatus.WaitingSend };
         Assert.False(book.MayChooseWinner());
+    }
+
+    [Fact]
+    public void MultipleWinnersAreCountedAndReceiveAPluralLabel()
+    {
+        var first = new BookUser { User = new User { Name = "Pessoa 1" } };
+        first.UpdateBookUser(DonationStatus.Donated, "Campanha");
+        var second = new BookUser { User = new User { Name = "Pessoa 2" } };
+        second.UpdateBookUser(DonationStatus.Donated, "Campanha");
+
+        var book = new Book { BookUsers = new List<BookUser> { first, second } };
+
+        Assert.Equal(2, book.WinnerCount());
+        Assert.Equal(2, book.WinnerUsers().Count());
+        Assert.Equal("2 pessoas ganhadoras", book.WinnerName());
     }
 
     [Fact]

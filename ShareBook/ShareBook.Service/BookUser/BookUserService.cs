@@ -170,6 +170,48 @@ public class BookUserService(
         await _bookUsersEmailService.SendEmailBookDonatedNotifyDonorAsync(bookUserAccepted.Book, bookUserAccepted.User);
     }
 
+    public async Task RecordCommunityWinnersAsync(Guid bookId, IEnumerable<Guid> userIds, string note)
+    {
+        var selectedIds = userIds.Distinct().ToList();
+        if (selectedIds.Count < 2)
+            throw new ShareBookException(ShareBookException.Error.BadRequest, "Informe ao menos duas pessoas para a entrega coletiva.");
+
+        if (string.IsNullOrWhiteSpace(note))
+            throw new ShareBookException(ShareBookException.Error.BadRequest, "Informe a nota de auditoria da entrega coletiva.");
+
+        await _unitOfWork.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        try
+        {
+            var book = await _context.Books
+                .Include(x => x.BookUsers)
+                .SingleOrDefaultAsync(x => x.Id == bookId);
+
+            if (book == null)
+                throw new ShareBookException(ShareBookException.Error.NotFound);
+
+            if (book.Status != BookStatus.Sent && book.Status != BookStatus.Received)
+                throw new ShareBookException(ShareBookException.Error.BadRequest, "A entrega coletiva só pode ser registrada após o encerramento da doação.");
+
+            if (book.WinnerCount() != 1)
+                throw new ShareBookException(ShareBookException.Error.BadRequest, "Esta doação já possui uma entrega coletiva registrada.");
+
+            var selected = book.BookUsers.Where(x => selectedIds.Contains(x.UserId)).ToList();
+            if (selected.Count != selectedIds.Count || selected.Any(x => x.Status != DonationStatus.Denied))
+                throw new ShareBookException(ShareBookException.Error.BadRequest, "As pessoas escolhidas precisam pertencer à fila encerrada e não ter sido atendidas antes.");
+
+            foreach (var requester in selected)
+                requester.UpdateBookUser(DonationStatus.Donated, note.Trim());
+
+            await _context.SaveChangesAsync();
+            await _unitOfWork.CommitAsync();
+        }
+        catch
+        {
+            await _unitOfWork.RollbackAsync();
+            throw;
+        }
+    }
+
     public async Task ChangeStatusAsync(Guid bookId, BookStatus newStatus, string reason, string adminName)
     {
         if (string.IsNullOrWhiteSpace(reason))

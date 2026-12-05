@@ -49,6 +49,7 @@ public class DomainToViewModelMappingProfile : global::AutoMapper.Profile
              .ForMember(dest => dest.CreationDate, opt => opt.MapFrom(src => src.CreationDate))
              .ForMember(dest => dest.ChooseDate, opt => opt.MapFrom(src => src.ChooseDate))
              .ForMember(dest => dest.Winner, opt => opt.MapFrom(src => src.WinnerName()))
+             .ForMember(dest => dest.WinnerCount, opt => opt.MapFrom(src => src.WinnerCount()))
              .ForMember(dest => dest.TrackingNumber, opt => opt.MapFrom(src => src.TrackingNumber))
              .ForMember(dest => dest.Category, opt => opt.MapFrom(src => src.Category.Name))
              .ForMember(dest => dest.CategoryInfo, opt => opt.MapFrom(src => src.Category))
@@ -81,7 +82,7 @@ public class DomainToViewModelMappingProfile : global::AutoMapper.Profile
             .ForMember(dest => dest.Status, opt => opt.MapFrom(src => src.Status.ToString()))
             .ForMember(dest => dest.RequestId, opt => opt.MapFrom(src => src.Id))
             .ForMember(dest => dest.BookStatus, opt => opt.MapFrom(src => src.Book.Status.ToString()))
-            .ForMember(dest => dest.TrackingNumber, opt => opt.MapFrom(src => src.Book.TrackingNumber))
+            .ForMember(dest => dest.TrackingNumber, opt => opt.MapFrom(src => src.Book.WinnerCount() == 1 && src.Status == DonationStatus.Donated ? src.Book.TrackingNumber : null))
             .ForMember(dest => dest.BookId, opt => opt.MapFrom(src => src.BookId))
             .ForMember(dest => dest.Slug, opt => opt.MapFrom(src => src.Book.Slug));
 

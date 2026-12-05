@@ -17,6 +17,7 @@ public class BookVMAdm
     public string Author { get; set; } = string.Empty;
     public int DownloadCount { get; set; }
     public string? Winner { get; set; }
+    public int WinnerCount { get; set; }
     public string Donor { get; set; } = string.Empty;
     public string? AdminNotes { get; set; }
     public string? PhoneDonor { get; set; }

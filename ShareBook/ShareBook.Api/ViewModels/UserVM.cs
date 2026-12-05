@@ -24,5 +24,5 @@ public class UserVM : BaseViewModel
 public class MainUsersVM
 {
     public UserVM? Donor { get; set; }
-    public UserVM? Winner { get; set; }
+    public IList<UserVM> Winners { get; set; } = new List<UserVM>();
 }

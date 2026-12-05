@@ -243,6 +243,18 @@ public class BookController(IBookService bookService,
     }
 
     [Authorize("Bearer")]
+    [HttpPost("RecordCommunityWinners/{bookId}")]
+    [ProducesResponseType(typeof(Result), 200)]
+    public async Task<IActionResult> RecordCommunityWinnersAsync(Guid bookId, [FromBody] CommunityWinnersVM model)
+    {
+        var user = await GetUserAsync();
+        if (user == null || (!await _IsBookOwnerAsync(bookId) && !_IsAdmin(user))) return Unauthorized();
+
+        await _bookUserService.RecordCommunityWinnersAsync(bookId, model.UserIds, model.Note ?? string.Empty);
+        return Ok(new Result { SuccessMessage = "Pessoas ganhadoras da entrega coletiva registradas com sucesso." });
+    }
+
+    [Authorize("Bearer")]
     [AuthorizationFilter(Permissions.Permission.ApproveBook)]
     [HttpPost("ChangeStatus/{bookId}")]
     public async Task<IActionResult> ChangeStatusAsync(Guid bookId, [FromBody] ChangeBookStatusVM model)
@@ -292,51 +304,34 @@ public class BookController(IBookService bookService,
     [HttpGet("MainUsers/{bookId}")]
     public async Task<IActionResult> MainUsers(Guid bookId)
     {
-        if (!await _IsBookMainUserAsync(bookId)) return Unauthorized();
-
         var book = await _service.GetBookWithAllUsersAsync(bookId);
         if (book == null) return NotFound();
 
+        var visitorId = _currentUserAccessor.RequireUserId();
+        var visitor = await _userService.FindAsync(visitorId);
+        if (visitor == null) return Unauthorized();
+
+        var isOperator = book.UserId == visitorId || _IsAdmin(visitor);
+        var winnersForVisitor = isOperator
+            ? book.WinnerUsers().ToList()
+            : book.WinnerUsers().Where(winner => winner.Id == visitorId).ToList();
+
+        if (!isOperator && winnersForVisitor.Count == 0) return Unauthorized();
+
         var donor = _mapper.Map<UserVM>(book.User);
-        var winner = _mapper.Map<UserVM>(book.WinnerUser());
 
         var result = new MainUsersVM
         {
             Donor = donor,
-            Winner = winner
+            Winners = _mapper.Map<List<UserVM>>(winnersForVisitor)
         };
 
-        var userId = _currentUserAccessor.RequireUserId();
-        var visitor = await _userService.FindAsync(userId);
-        if (visitor == null) return Unauthorized();
-
-        var visitorProfile = GetVisitorProfile(result);
+        var visitorProfile = isOperator ? VisitorProfile.Donor : VisitorProfile.Winner;
 
         await _accessHistoryService.InsertVisitorAsync(book.User!, visitor, visitorProfile);
 
         return Ok(result);
 
-        VisitorProfile GetVisitorProfile(MainUsersVM mainUsers)
-        {
-            if (mainUsers is null) return VisitorProfile.Undefined;
-
-            var winnerId = Guid.Empty;
-            if (mainUsers.Winner is not null)
-            {
-                winnerId = mainUsers.Winner.Id;
-            }
-
-            var donorId = Guid.Empty;
-            if (mainUsers.Donor is not null)
-            {
-                donorId = mainUsers.Donor.Id;
-            }
-
-            // O id do usuário logado é comparado com o doador e a pessoa ganhadora.
-            if (visitor.Id.Equals(winnerId)) return VisitorProfile.Winner;
-            else if (visitor.Id.Equals(donorId)) return VisitorProfile.Donor;
-            else return VisitorProfile.Undefined;
-        }
     }
 
     #endregion Ciclo de vida da doação
@@ -874,9 +869,7 @@ public class BookController(IBookService bookService,
             return false;
 
         // Ganhador
-        var winner = book.WinnerUser();
-        if (winner != null && winner.Id == userId)
-            return true;
+        if (book.WinnerUsers().Any(winner => winner.Id == userId)) return true;
 
         return false;
     }

@@ -81,10 +81,27 @@ public class Book : BaseEntity
     }
 
     public string WinnerName()
-        => BookUsers?.FirstOrDefault(x => x.Status == DonationStatus.Donated)?.User?.Name ?? "";
+    {
+        var winners = WinnerUsers().ToList();
+        return winners.Count switch
+        {
+            0 => "",
+            1 => winners[0].Name,
+            _ => $"{winners.Count} pessoas ganhadoras"
+        };
+    }
 
     public User? WinnerUser()
-        => BookUsers?.FirstOrDefault(x => x.Status == DonationStatus.Donated)?.User;
+        => WinnerUsers().FirstOrDefault();
+
+    public IEnumerable<User> WinnerUsers()
+        => BookUsers?.Where(x => x.Status == DonationStatus.Donated)
+            .Select(x => x.User)
+            .Where(x => x != null)
+            .ToList() ?? Enumerable.Empty<User>();
+
+    public int WinnerCount()
+        => BookUsers?.Count(x => x.Status == DonationStatus.Donated) ?? 0;
 
     public int TotalInterested()
     {

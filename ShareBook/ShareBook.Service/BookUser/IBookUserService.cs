@@ -4,6 +4,7 @@ using ShareBook.Domain.DTOs;
 using ShareBook.Domain.Enums;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace ShareBook.Service;
@@ -17,6 +18,8 @@ public interface IBookUserService
     Task<IList<BookUser>> GetRequestersListAsync(Guid bookId);
 
     Task DonateBookAsync(Guid bookId, Guid userId, string note);
+
+    Task RecordCommunityWinnersAsync(Guid bookId, IEnumerable<Guid> userIds, string note);
 
     Task ChangeStatusAsync(Guid bookId, BookStatus newStatus, string reason, string adminName);
 
