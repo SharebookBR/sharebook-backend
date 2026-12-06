@@ -21,6 +21,8 @@ public interface IBookUserService
 
     Task RecordCommunityWinnersAsync(Guid bookId, IEnumerable<Guid> userIds, string note);
 
+    Task ReplaceCommunityWinnerAsync(Guid bookId, Guid previousUserId, Guid replacementUserId, string note);
+
     Task ChangeStatusAsync(Guid bookId, BookStatus newStatus, string reason, string adminName);
 
     Task DeniedBookUsersAsync(Guid bookId);

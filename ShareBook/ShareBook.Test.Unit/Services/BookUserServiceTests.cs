@@ -280,6 +280,62 @@ public class BookUserServiceTests
         bookUsersEmailService.Verify(x => x.SendEmailWinnerSelectionReopenedAsync(It.IsAny<BookUser>()), Times.Never);
     }
 
+    [Fact]
+    public async Task ReplaceCommunityWinner_SwapsOnlyTheSelectedExtraWinner()
+    {
+        await using var context = CreateContext();
+        var book = BookMock.GetLordTheRings();
+        book.Id = bookId;
+        book.Status = BookStatus.Sent;
+
+        var originalWinner = new BookUser { BookId = bookId, Book = book, UserId = Guid.NewGuid() };
+        originalWinner.UpdateBookUser(DonationStatus.Donated, "Escolha original");
+        var extraWinner = new BookUser { BookId = bookId, Book = book, UserId = Guid.NewGuid() };
+        extraWinner.UpdateBookUser(DonationStatus.DonatedExtra, "Entrega coletiva");
+        var replacement = new BookUser { BookId = bookId, Book = book, UserId = Guid.NewGuid() };
+        replacement.UpdateBookUser(DonationStatus.Denied, string.Empty);
+
+        context.Books.Add(book);
+        context.BookUser.AddRange(originalWinner, extraWinner, replacement);
+        await context.SaveChangesAsync();
+
+        var service = CreateService(context);
+        await service.ReplaceCommunityWinnerAsync(bookId, extraWinner.UserId, replacement.UserId, "Dados de entrega inconsistentes; troca aprovada pela pessoa doadora.");
+
+        Assert.Equal(DonationStatus.Donated, originalWinner.Status);
+        Assert.Equal(DonationStatus.Denied, extraWinner.Status);
+        Assert.Equal(DonationStatus.DonatedExtra, replacement.Status);
+        Assert.Contains("Entrega coletiva: uma pessoa ganhadora foi substituída", book.AdminNotes);
+        Assert.Equal(2, book.WinnerCount());
+        bookUsersEmailService.Verify(x => x.SendEmailWinnerSelectionReopenedAsync(It.IsAny<BookUser>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ReplaceCommunityWinner_RejectsAnAlreadyAttendedReplacement()
+    {
+        await using var context = CreateContext();
+        var book = BookMock.GetLordTheRings();
+        book.Id = bookId;
+        book.Status = BookStatus.Sent;
+
+        var extraWinner = new BookUser { BookId = bookId, Book = book, UserId = Guid.NewGuid() };
+        extraWinner.UpdateBookUser(DonationStatus.DonatedExtra, "Entrega coletiva");
+        var alreadyAttended = new BookUser { BookId = bookId, Book = book, UserId = Guid.NewGuid() };
+        alreadyAttended.UpdateBookUser(DonationStatus.DonatedExtra, "Entrega coletiva");
+
+        context.Books.Add(book);
+        context.BookUser.AddRange(extraWinner, alreadyAttended);
+        await context.SaveChangesAsync();
+
+        var service = CreateService(context);
+        var exception = await Assert.ThrowsAsync<ShareBookException>(() =>
+            service.ReplaceCommunityWinnerAsync(bookId, extraWinner.UserId, alreadyAttended.UserId, "Troca testada."));
+
+        Assert.Contains("não ter sido atendida", exception.Message);
+        Assert.Equal(DonationStatus.DonatedExtra, extraWinner.Status);
+        Assert.Equal(DonationStatus.DonatedExtra, alreadyAttended.Status);
+    }
+
     private BookUserService CreateService(ApplicationDbContext context)
         => new(context,
             bookServiceMock.Object, bookUsersEmailService.Object, muambatorServiceMock.Object, bookRepositoryMock.Object,

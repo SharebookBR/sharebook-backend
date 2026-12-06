@@ -212,6 +212,54 @@ public class BookUserService(
         }
     }
 
+    public async Task ReplaceCommunityWinnerAsync(Guid bookId, Guid previousUserId, Guid replacementUserId, string note)
+    {
+        if (previousUserId == replacementUserId)
+            throw new ShareBookException(ShareBookException.Error.BadRequest, "A pessoa substituta precisa ser diferente da pessoa removida.");
+
+        if (string.IsNullOrWhiteSpace(note))
+            throw new ShareBookException(ShareBookException.Error.BadRequest, "Informe a nota de auditoria da troca na entrega coletiva.");
+
+        await _unitOfWork.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        try
+        {
+            var book = await _context.Books
+                .Include(x => x.BookUsers)
+                .SingleOrDefaultAsync(x => x.Id == bookId);
+
+            if (book == null)
+                throw new ShareBookException(ShareBookException.Error.NotFound);
+
+            if (book.Status != BookStatus.Sent && book.Status != BookStatus.Received)
+                throw new ShareBookException(ShareBookException.Error.BadRequest, "A troca na entrega coletiva só pode ser registrada após o encerramento da doação.");
+
+            var previousWinner = book.BookUsers.SingleOrDefault(x => x.UserId == previousUserId && x.Status == DonationStatus.DonatedExtra);
+            if (previousWinner == null)
+                throw new ShareBookException(ShareBookException.Error.BadRequest, "A pessoa removida precisa estar registrada na entrega coletiva.");
+
+            var replacement = book.BookUsers.SingleOrDefault(x => x.UserId == replacementUserId && x.Status == DonationStatus.Denied);
+            if (replacement == null)
+                throw new ShareBookException(ShareBookException.Error.BadRequest, "A pessoa substituta precisa pertencer à fila encerrada e não ter sido atendida antes.");
+
+            previousWinner.UpdateBookUser(DonationStatus.Denied, "Substituída na entrega coletiva.");
+            replacement.UpdateBookUser(DonationStatus.DonatedExtra, note.Trim());
+
+            var saoPauloNow = DateTimeHelper.ConvertDateTimeSaoPaulo(_timeProvider.GetUtcNow().UtcDateTime);
+            var entry = $"{saoPauloNow:dd/MM/yyyy HH:mm} - Entrega coletiva: uma pessoa ganhadora foi substituída. Motivo: {note.Trim()}";
+            book.AdminNotes = string.IsNullOrWhiteSpace(book.AdminNotes)
+                ? entry
+                : $"{book.AdminNotes}\n{entry}";
+
+            await _context.SaveChangesAsync();
+            await _unitOfWork.CommitAsync();
+        }
+        catch
+        {
+            await _unitOfWork.RollbackAsync();
+            throw;
+        }
+    }
+
     public async Task ChangeStatusAsync(Guid bookId, BookStatus newStatus, string reason, string adminName)
     {
         if (string.IsNullOrWhiteSpace(reason))

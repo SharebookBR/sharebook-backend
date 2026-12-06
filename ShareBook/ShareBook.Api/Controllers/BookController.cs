@@ -255,6 +255,23 @@ public class BookController(IBookService bookService,
     }
 
     [Authorize("Bearer")]
+    [HttpPost("ReplaceCommunityWinner/{bookId}")]
+    [ProducesResponseType(typeof(Result), 200)]
+    public async Task<IActionResult> ReplaceCommunityWinnerAsync(Guid bookId, [FromBody] ReplaceCommunityWinnerVM model)
+    {
+        var user = await GetUserAsync();
+        if (user == null || (!await _IsBookOwnerAsync(bookId) && !_IsAdmin(user))) return Unauthorized();
+
+        await _bookUserService.ReplaceCommunityWinnerAsync(
+            bookId,
+            model.PreviousUserId,
+            model.ReplacementUserId,
+            model.Note ?? string.Empty);
+
+        return Ok(new Result { SuccessMessage = "Pessoa ganhadora da entrega coletiva substituída com sucesso." });
+    }
+
+    [Authorize("Bearer")]
     [AuthorizationFilter(Permissions.Permission.ApproveBook)]
     [HttpPost("ChangeStatus/{bookId}")]
     public async Task<IActionResult> ChangeStatusAsync(Guid bookId, [FromBody] ChangeBookStatusVM model)
