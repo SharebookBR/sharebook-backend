@@ -3,6 +3,8 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Cors;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using ShareBook.Api.RateLimiting;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Configuration;
 using ShareBook.Api.Filters;
 using ShareBook.Api.ViewModels;
@@ -106,6 +108,7 @@ public class AccountController(IUserService userService,
     #region POST
 
     [HttpPost("Register")]
+    [EnableRateLimiting(ApiRateLimitPolicies.Register)]
     [ProducesResponseType(typeof(object), 200)]
     [ProducesResponseType(409)]
     public async Task<IActionResult> Post([FromBody] RegisterUserDTO registerUserDto, [FromServices] SigningConfigurations signingConfigurations, [FromServices] TokenConfigurations tokenConfigurations)
@@ -125,6 +128,7 @@ public class AccountController(IUserService userService,
     }
 
     [HttpPost("Login")]
+    [EnableRateLimiting(ApiRateLimitPolicies.Login)]
     [ProducesResponseType(typeof(object), 200)]
     [ProducesResponseType(404)]
     public async Task<IActionResult> LoginAsync(
@@ -159,6 +163,7 @@ public class AccountController(IUserService userService,
     }
 
     [HttpPost("ForgotMyPassword")]
+    [EnableRateLimiting(ApiRateLimitPolicies.ForgotPassword)]
     [ProducesResponseType(typeof(Result), 200)]
     [ProducesResponseType(404)]
     public async Task<IActionResult> ForgotMyPasswordAsync([FromBody] ForgotMyPasswordVM forgotMyPasswordVM)

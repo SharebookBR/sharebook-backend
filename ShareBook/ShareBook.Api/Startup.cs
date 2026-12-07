@@ -69,6 +69,7 @@ public class Startup(IConfiguration configuration)
 
         services.AddHttpContextAccessor();
         services.AddShareBookForwardedHeaders(Configuration);
+        services.AddShareBookApiRateLimiting(Configuration);
         services
             .AddOptions<EBookDownloadRateLimitOptions>()
             .Bind(Configuration.GetSection(EBookDownloadRateLimitOptions.SectionName))
@@ -171,6 +172,7 @@ public class Startup(IConfiguration configuration)
 
         app.UseCors("AllowAllHeaders");
         app.UseAuthorization();
+        app.UseRateLimiter();
 
         app.UseEndpoints(endpoints =>
         {

@@ -1,0 +1,28 @@
+namespace ShareBook.Api.RateLimiting;
+
+public sealed class RateLimitRule
+{
+    public int PermitLimit { get; set; }
+    public int WindowMinutes { get; set; }
+}
+
+/// <summary>
+/// Limites anti-automação dos endpoints sensíveis. Configuráveis em "ApiRateLimit" no appsettings
+/// (ajuste sem mexer em código). Os defaults valem se a seção estiver ausente.
+/// </summary>
+public sealed class ApiRateLimitOptions
+{
+    public const string SectionName = "ApiRateLimit";
+
+    public bool Enabled { get; set; } = true;
+
+    // Por IP (endpoints anônimos).
+    public RateLimitRule Register { get; set; } = new() { PermitLimit = 10, WindowMinutes = 60 };
+    public RateLimitRule Login { get; set; } = new() { PermitLimit = 20, WindowMinutes = 15 };
+    public RateLimitRule ForgotPassword { get; set; } = new() { PermitLimit = 5, WindowMinutes = 60 };
+    public RateLimitRule ContactUs { get; set; } = new() { PermitLimit = 3, WindowMinutes = 60 };
+
+    // Por usuário autenticado (cai para IP se não houver usuário).
+    public RateLimitRule BookCreate { get; set; } = new() { PermitLimit = 10, WindowMinutes = 1440 };
+    public RateLimitRule BookCancel { get; set; } = new() { PermitLimit = 20, WindowMinutes = 60 };
+}

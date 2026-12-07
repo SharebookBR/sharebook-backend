@@ -7,4 +7,7 @@ public static class RateLimitLogging
     public const string CategoryProperty = "LogsCategory";
 
     public const string EBookDownloadCategory = "EBookDownload.RateLimit";
+
+    // Bloqueios do rate limit anti-automação (cadastro, login, fale conosco, livros).
+    public const string ApiCategory = "Api.RateLimit";
 }
