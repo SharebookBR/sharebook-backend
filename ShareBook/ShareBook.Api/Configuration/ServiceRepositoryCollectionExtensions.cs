@@ -19,6 +19,7 @@ using ShareBook.Service.Lgpd;
 using ShareBook.Service.Muambator;
 using ShareBook.Service.Notification;
 using ShareBook.Service.Recaptcha;
+using System;
 using ShareBook.Service.Upload;
 
 namespace ShareBook.Api.Configuration;
@@ -45,7 +46,7 @@ public static class ServiceRepositoryCollectionExtensions
         services.AddScoped<ILgpdService, LgpdService>();
         services.AddScoped<IMeetupService, MeetupService>();
         services.AddScoped<IDownloadLogsService, DownloadLogsService>();
-        services.AddScoped<IRecaptchaService, RecaptchaService>();
+        services.AddHttpClient<IRecaptchaService, RecaptchaService>(c => c.Timeout = TimeSpan.FromSeconds(5));
         services.AddScoped<IImporterDashboardService, ImporterDashboardService>();
         services.AddHttpClient<ISearchConsoleApiClient, SearchConsoleApiClient>();
         services.AddSingleton<ISearchConsoleService, SearchConsoleService>();

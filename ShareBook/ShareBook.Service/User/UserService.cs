@@ -96,7 +96,7 @@ public class UserService(IUserRepository userRepository, IBookRepository bookRep
     public async Task<Result<User>> InsertAsync(RegisterUserDTO userDto)
     {
         User user = _mapper.Map<User>(userDto);
-        Result resultRecaptcha = _recaptchaService.SimpleValidationRecaptcha(userDto.RecaptchaReactive ?? string.Empty);
+        Result resultRecaptcha = await _recaptchaService.ValidateAsync(userDto.RecaptchaReactive ?? string.Empty);
 
         var result = await ValidateAsync(user);
         if (!resultRecaptcha.Success && resultRecaptcha.Messages != null)

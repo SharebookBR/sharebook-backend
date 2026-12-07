@@ -17,7 +17,7 @@ public class ContactUsService(IContactUsEmailService contactUsEmailService, IVal
 
         var result = new Result<ContactUs>(_validator.Validate(contactUs));
 
-        Result resultRecaptcha = _recaptchaService.SimpleValidationRecaptcha(recaptchaReactive);
+        Result resultRecaptcha = await _recaptchaService.ValidateAsync(recaptchaReactive);
         if (!resultRecaptcha.Success)
             result.Messages.AddRange(resultRecaptcha.Messages);
 
