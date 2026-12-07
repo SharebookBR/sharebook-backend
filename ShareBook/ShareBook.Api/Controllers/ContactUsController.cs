@@ -1,6 +1,8 @@
 ﻿using AutoMapper;
 using Microsoft.AspNetCore.Cors;
 using Microsoft.AspNetCore.Mvc;
+using ShareBook.Api.RateLimiting;
+using Microsoft.AspNetCore.RateLimiting;
 using ShareBook.Api.ViewModels;
 using ShareBook.Domain;
 using ShareBook.Domain.Common;
@@ -18,6 +20,7 @@ public class ContactUsController(IContactUsService contactUsService,
     private readonly IMapper _mapper = mapper;
 
     [HttpPost("SendMessage")]
+    [EnableRateLimiting(ApiRateLimitPolicies.ContactUs)]
     public async Task<Result<ContactUs>> SendMessageAsync([FromBody]ContactUsVM contactUsVM)
     {
         var contactUS = _mapper.Map<ContactUs>(contactUsVM);

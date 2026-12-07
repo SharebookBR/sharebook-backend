@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Cors;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Configuration;
 using ShareBook.Api.Filters;
@@ -114,6 +115,7 @@ public class BookController(IBookService bookService,
     }
 
     [HttpPost]
+    [EnableRateLimiting(ApiRateLimitPolicies.BookCreate)]
     [Authorize("Bearer")]
     [RequestSizeLimit(52428800)]
     public async Task<IActionResult> CreateAsync([FromBody] CreateBookVM createBookVM)
@@ -205,6 +207,7 @@ public class BookController(IBookService bookService,
 
     [Authorize("Bearer")]
     [HttpPost("Cancel/{id}")]
+    [EnableRateLimiting(ApiRateLimitPolicies.BookCancel)]
     [ProducesResponseType(typeof(Result<CancelBookDonationVM>), 200)]
     public async Task<IActionResult> CancelAsync(string id, [FromQuery] string reason = "")
     {
