@@ -20,7 +20,7 @@ public class ContactUsServiceTests
     {
         contactUsServiceMock = new Mock<IContactUsService>();
         recaptchaServiceMock = new Mock<IRecaptchaService>();
-        recaptchaService = new RecaptchaService();
+        recaptchaService = new RecaptchaService(new System.Net.Http.HttpClient(), new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(), Microsoft.Extensions.Logging.Abstractions.NullLogger<RecaptchaService>.Instance);
         contactUsEmailServiceMock = new Mock<IContactUsEmailService>();
 
     }

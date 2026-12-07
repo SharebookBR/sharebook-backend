@@ -1,0 +1,78 @@
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Configuration;
+using ShareBook.Test.Integration.Setup;
+using System.Net;
+using System.Net.Http.Json;
+
+namespace ShareBook.Test.Integration.Tests.InfrastructureTests;
+
+public class ApiRateLimitingTests
+{
+    private const string ContactUsUrl = "/api/ContactUs/SendMessage";
+
+    [Fact]
+    public async Task ContactUs_BlocksWithTooManyRequests_AfterLimit()
+    {
+        using var factory = new ShareBookWebAppFactory().WithWebHostBuilder(b =>
+            b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ApiRateLimit:ContactUs:PermitLimit"] = "3",
+                ["ApiRateLimit:ContactUs:WindowMinutes"] = "60"
+            })));
+        using var client = factory.CreateClient();
+
+        // Corpo inválido de propósito: o limiter roda antes da action, então a tentativa conta
+        // mesmo quando a validação falha (é exatamente o que um bot faz).
+        for (var i = 0; i < 3; i++)
+        {
+            var allowed = await client.PostAsJsonAsync(ContactUsUrl, new { });
+            allowed.StatusCode.Should().NotBe(HttpStatusCode.TooManyRequests);
+        }
+
+        var blocked = await client.PostAsJsonAsync(ContactUsUrl, new { });
+
+        blocked.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        blocked.Headers.RetryAfter.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task Login_BlocksWithTooManyRequests_AfterLimit()
+    {
+        using var factory = new ShareBookWebAppFactory().WithWebHostBuilder(b =>
+            b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ApiRateLimit:Login:PermitLimit"] = "2",
+                ["ApiRateLimit:Login:WindowMinutes"] = "15"
+            })));
+        using var client = factory.CreateClient();
+
+        for (var i = 0; i < 2; i++)
+        {
+            var allowed = await client.PostAsJsonAsync("/api/Account/Login", new { });
+            allowed.StatusCode.Should().NotBe(HttpStatusCode.TooManyRequests);
+        }
+
+        var blocked = await client.PostAsJsonAsync("/api/Account/Login", new { });
+
+        blocked.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+    }
+
+    [Fact]
+    public async Task Disabled_NeverBlocks()
+    {
+        using var factory = new ShareBookWebAppFactory().WithWebHostBuilder(b =>
+            b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ApiRateLimit:Enabled"] = "false",
+                ["ApiRateLimit:ContactUs:PermitLimit"] = "1",
+                ["ApiRateLimit:ContactUs:WindowMinutes"] = "60"
+            })));
+        using var client = factory.CreateClient();
+
+        for (var i = 0; i < 5; i++)
+        {
+            var response = await client.PostAsJsonAsync(ContactUsUrl, new { });
+            response.StatusCode.Should().NotBe(HttpStatusCode.TooManyRequests);
+        }
+    }
+}
