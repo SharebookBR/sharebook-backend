@@ -284,7 +284,7 @@ public class UserServiceTests
             Email = "walter@sharebook.com",
             Password = "wrongpassword"
         });
-        Assert.Equal("Email ou senha incorretos", result.Messages[0]);
+        Assert.Equal("E-mail ou senha inválidos.", result.Messages[0]);
         Assert.False(result.Success);
     }
 
@@ -301,7 +301,7 @@ public class UserServiceTests
             Email = "joao@sharebook.com",
             Password = "wrongpassword"
         });
-        Assert.Equal("Não encontramos esse email no Sharebook. Você já se cadastrou?", result.Messages[0]);
+        Assert.Equal("E-mail ou senha inválidos.", result.Messages[0]);
         Assert.False(result.Success);
     }
     #endregion

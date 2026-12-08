@@ -20,6 +20,9 @@ public sealed class ApiRateLimitOptions
     public RateLimitRule Register { get; set; } = new() { PermitLimit = 10, WindowMinutes = 60 };
     public RateLimitRule Login { get; set; } = new() { PermitLimit = 20, WindowMinutes = 15 };
     public RateLimitRule ForgotPassword { get; set; } = new() { PermitLimit = 5, WindowMinutes = 60 };
+    // Limite complementar por identificador de e-mail normalizado e hasheado.
+    // Impede spray distribuído de recuperação sem reter o endereço no cache/log.
+    public RateLimitRule ForgotPasswordPerEmail { get; set; } = new() { PermitLimit = 3, WindowMinutes = 60 };
     public RateLimitRule ContactUs { get; set; } = new() { PermitLimit = 3, WindowMinutes = 60 };
     public RateLimitRule ReportCopyright { get; set; } = new() { PermitLimit = 3, WindowMinutes = 60 };
 

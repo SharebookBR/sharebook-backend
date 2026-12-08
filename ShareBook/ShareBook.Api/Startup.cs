@@ -85,6 +85,7 @@ public class Startup(IConfiguration configuration)
         services.AddScoped<ICurrentUserAccessor, CurrentUserAccessor>();
         services.AddSingleton<IEBookDownloadRateLimiter, EBookDownloadRateLimiter>();
         services.AddSingleton<IUnsubscribeRateLimiter, UnsubscribeRateLimiter>();
+        services.AddSingleton<IPasswordRecoveryRateLimiter, PasswordRecoveryRateLimiter>();
 
         services.Configure<ImageSettings>(options => Configuration.GetSection("ImageSettings").Bind(options));
 

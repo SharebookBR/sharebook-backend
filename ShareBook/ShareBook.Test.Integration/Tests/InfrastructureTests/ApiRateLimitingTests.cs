@@ -1,4 +1,7 @@
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using ShareBook.Domain;
+using ShareBook.Repository;
 using Microsoft.Extensions.Configuration;
 using ShareBook.Test.Integration.Setup;
 using System.Net;
@@ -10,6 +13,63 @@ public class ApiRateLimitingTests
 {
     private const string ContactUsUrl = "/api/ContactUs/SendMessage";
     private const string ReportCopyrightUrl = "/api/Book/ReportCopyright/any-slug";
+
+    [Fact]
+    public async Task Login_ReturnsTheSameGenericFailure_ForKnownAndUnknownEmail()
+    {
+        using var factory = new ShareBookWebAppFactory();
+        await SeedUserAsync(factory, "known-login@example.com");
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("x-requested-with", "web");
+        client.DefaultRequestHeaders.Add("client-version", "test");
+
+        var known = await client.PostAsJsonAsync("/api/Account/Login", new
+        {
+            email = "known-login@example.com",
+            password = "incorrect-password"
+        });
+        var unknown = await client.PostAsJsonAsync("/api/Account/Login", new
+        {
+            email = "unknown-login@example.com",
+            password = "incorrect-password"
+        });
+
+        known.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        unknown.StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        var knownBody = await known.Content.ReadAsStringAsync();
+        var unknownBody = await unknown.Content.ReadAsStringAsync();
+        knownBody.Should().Contain("E-mail ou senha inválidos.");
+        unknownBody.Should().Be(knownBody);
+    }
+
+    [Fact]
+    public async Task ForgotPassword_ReturnsTheSameAcceptedResponse_ForKnownAndUnknownEmail()
+    {
+        using var factory = new ShareBookWebAppFactory();
+        await SeedUserAsync(factory, "known-recovery@example.com");
+        using var client = factory.CreateClient();
+        var captcha = new string('a', 101);
+
+        var known = await client.PostAsJsonAsync("/api/Account/ForgotMyPassword", new
+        {
+            email = "known-recovery@example.com",
+            recaptchaReactive = captcha
+        });
+        var unknown = await client.PostAsJsonAsync("/api/Account/ForgotMyPassword", new
+        {
+            email = "unknown-recovery@example.com",
+            recaptchaReactive = captcha
+        });
+
+        known.StatusCode.Should().Be(HttpStatusCode.OK);
+        unknown.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var knownBody = await known.Content.ReadAsStringAsync();
+        var unknownBody = await unknown.Content.ReadAsStringAsync();
+        knownBody.Should().Contain("Se houver uma conta com este e-mail, enviaremos as instruções para recuperação da senha.");
+        unknownBody.Should().Be(knownBody);
+    }
 
     [Fact]
     public async Task ContactUs_BlocksWithTooManyRequests_AfterLimit()
@@ -97,5 +157,20 @@ public class ApiRateLimitingTests
             var response = await client.PostAsJsonAsync(ContactUsUrl, new { });
             response.StatusCode.Should().NotBe(HttpStatusCode.TooManyRequests);
         }
+    }
+
+    private static async Task SeedUserAsync(ShareBookWebAppFactory factory, string email)
+    {
+        using var scope = factory.Services.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        context.Users.Add(new User
+        {
+            Name = "Integration Test User",
+            Email = email,
+            Password = "not-used",
+            PasswordSalt = "not-used",
+            LastLogin = DateTime.UtcNow.AddMinutes(-1)
+        });
+        await context.SaveChangesAsync();
     }
 }

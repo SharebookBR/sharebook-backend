@@ -45,6 +45,8 @@ public class UserService(IUserRepository userRepository, IBookRepository bookRep
 
     private readonly IMapper _mapper = mapper;
     private const string DuplicateEmailMessage = "Este e-mail já está cadastrado. Tente entrar ou use \"Esqueci minha senha\" para recuperar o acesso.";
+    private const string InvalidCredentialsMessage = "E-mail ou senha inválidos.";
+    private const string PasswordRecoveryAcceptedMessage = "Se houver uma conta com este e-mail, enviaremos as instruções para recuperação da senha.";
 
     #region Public
 
@@ -52,23 +54,20 @@ public class UserService(IUserRepository userRepository, IBookRepository bookRep
     {
         var result = Validate(user, x => x.Email, x => x.Password);
 
+        if (!result.Success)
+            return AuthenticationFailed(result);
+
         string decryptedPass = user.Password;
 
         var normalizedEmail = user.Email?.Trim().ToLowerInvariant();
         var foundUser = await _repository.FindAsync(e => e.Email == normalizedEmail);
 
         if (foundUser == null)
-        {
-            result.Messages.Add("Não encontramos esse email no Sharebook. Você já se cadastrou?");
-            return result;
-        }
+            return AuthenticationFailed(result);
         user = foundUser;
 
         if (user.IsBruteForceLogin())
-        {
-            result.Messages.Add("Login bloqueado por 30 segundos, para proteger sua conta.");
-            return result;
-        }
+            return AuthenticationFailed(result);
 
         // persiste última tentativa de login ANTES do SUCESSO ou FALHA pra ter métrica de
         // verificação de brute force.
@@ -76,10 +75,7 @@ public class UserService(IUserRepository userRepository, IBookRepository bookRep
         await _repository.UpdateAsync(user);
 
         if (!IsValidPassword(user, decryptedPass))
-        {
-            result.Messages.Add("Email ou senha incorretos");
-            return result;
-        }
+            return AuthenticationFailed(result);
 
         if (!user.Active)
         {
@@ -222,14 +218,21 @@ public class UserService(IUserRepository userRepository, IBookRepository bookRep
 
         if (user == null)
         {
-            result.Messages.Add("E-mail não encontrado.");
+            result.SuccessMessage = PasswordRecoveryAcceptedMessage;
             return result;
         }
 
         user.GenerateHashCodePassword();
         await _repository.UpdateAsync(user);
         await _userEmailService.SendEmailForgotMyPasswordToUserAsync(user);
-        result.SuccessMessage = "E-mail enviado com as instruções para recuperação da senha.";
+        result.SuccessMessage = PasswordRecoveryAcceptedMessage;
+        return result;
+    }
+
+    private static Result<User> AuthenticationFailed(Result<User> result)
+    {
+        result.Messages.Clear();
+        result.Messages.Add(InvalidCredentialsMessage);
         return result;
     }
 

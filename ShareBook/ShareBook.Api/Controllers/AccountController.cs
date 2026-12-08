@@ -6,7 +6,6 @@ using Microsoft.AspNetCore.Mvc;
 using ShareBook.Api.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Configuration;
-using ShareBook.Api.RateLimiting;
 using ShareBook.Api.Filters;
 using ShareBook.Api.ViewModels;
 using ShareBook.Domain;
@@ -37,7 +36,8 @@ public class AccountController(IUserService userService,
     ICurrentUserAccessor currentUserAccessor,
     IUnsubscribeRateLimiter unsubscribeRateLimiter,
     IRecaptchaService recaptchaService,
-    ILoginCaptchaChallenge loginCaptchaChallenge) : ControllerBase
+    ILoginCaptchaChallenge loginCaptchaChallenge,
+    IPasswordRecoveryRateLimiter passwordRecoveryRateLimiter) : ControllerBase
 {
     private readonly IUserService _userService = userService;
     private readonly IApplicationSignInManager _signManager = signManager;
@@ -49,6 +49,7 @@ public class AccountController(IUserService userService,
     private readonly IUnsubscribeRateLimiter _unsubscribeRateLimiter = unsubscribeRateLimiter;
     private readonly IRecaptchaService _recaptchaService = recaptchaService;
     private readonly ILoginCaptchaChallenge _loginCaptchaChallenge = loginCaptchaChallenge;
+    private readonly IPasswordRecoveryRateLimiter _passwordRecoveryRateLimiter = passwordRecoveryRateLimiter;
 
     #region GET
 
@@ -187,19 +188,26 @@ public class AccountController(IUserService userService,
     [HttpPost("ForgotMyPassword")]
     [EnableRateLimiting(ApiRateLimitPolicies.ForgotPassword)]
     [ProducesResponseType(typeof(Result), 200)]
-    [ProducesResponseType(404)]
+    [ProducesResponseType(429)]
     public async Task<IActionResult> ForgotMyPasswordAsync([FromBody] ForgotMyPasswordVM forgotMyPasswordVM)
     {
         var captchaResult = await _recaptchaService.ValidateAsync(forgotMyPasswordVM.RecaptchaReactive);
         if (!captchaResult.Success)
             return BadRequest(captchaResult);
 
+        var rateLimitResult = _passwordRecoveryRateLimiter.TryAcquire(forgotMyPasswordVM.Email);
+        if (!rateLimitResult.IsAllowed)
+        {
+            Response.Headers.RetryAfter = rateLimitResult.RetryAfterSeconds.ToString();
+            return StatusCode(StatusCodes.Status429TooManyRequests, new
+            {
+                message = "Aguarde alguns minutos antes de pedir outra recuperação para este e-mail.",
+                retryAfterSeconds = rateLimitResult.RetryAfterSeconds
+            });
+        }
+
         var result = await _userService.GenerateHashCodePasswordAndSendEmailToUserAsync(forgotMyPasswordVM.Email);
-
-        if (result.Success)
-            return Ok(result);
-
-        return NotFound(result);
+        return Ok(result);
     }
 
     [HttpPost("Anonymize")]

@@ -29,6 +29,11 @@ public static class ApiRateLimiting
         var opts = configuration.GetSection(ApiRateLimitOptions.SectionName).Get<ApiRateLimitOptions>()
                    ?? new ApiRateLimitOptions();
 
+        services.AddOptions<ApiRateLimitOptions>()
+            .Bind(configuration.GetSection(ApiRateLimitOptions.SectionName))
+            .Validate(HasValidRules, "ApiRateLimit possui um limite inválido.")
+            .ValidateOnStart();
+
         services.AddRateLimiter(o =>
         {
             o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -61,6 +66,13 @@ public static class ApiRateLimiting
 
         return services;
     }
+
+    private static bool HasValidRules(ApiRateLimitOptions options)
+        => new[]
+        {
+            options.Register, options.Login, options.ForgotPassword, options.ForgotPasswordPerEmail,
+            options.ContactUs, options.ReportCopyright, options.BookCreate, options.BookCancel
+        }.All(rule => rule.PermitLimit > 0 && rule.WindowMinutes > 0);
 
     private static void AddPolicy(
         RateLimiterOptions o, string name, bool enabled, RateLimitRule rule, bool byUser)
