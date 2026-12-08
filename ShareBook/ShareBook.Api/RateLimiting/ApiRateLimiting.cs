@@ -63,7 +63,7 @@ public static class ApiRateLimiting
             AddPolicy(o, ApiRateLimitPolicies.ReportCopyright, opts.Enabled, opts.ReportCopyright, byUser: false);
             AddPolicy(o, ApiRateLimitPolicies.BookCreate, opts.Enabled, opts.BookCreate, byUser: true);
             AddPolicy(o, ApiRateLimitPolicies.BookCancel, opts.Enabled, opts.BookCancel, byUser: true);
-            AddPolicy(o, ApiRateLimitPolicies.ResendEmailConfirmation, opts.Enabled, opts.ResendEmailConfirmation, byUser: true);
+            AddPolicy(o, ApiRateLimitPolicies.ResendEmailConfirmation, opts.Enabled, opts.ResendEmailConfirmation, byUser: false);
         });
 
         return services;
@@ -73,7 +73,8 @@ public static class ApiRateLimiting
         => new[]
         {
             options.Register, options.Login, options.ForgotPassword, options.ForgotPasswordPerEmail,
-            options.ContactUs, options.ReportCopyright, options.BookCreate, options.BookCancel, options.ResendEmailConfirmation
+            options.ContactUs, options.ReportCopyright, options.BookCreate, options.BookCancel,
+            options.ResendEmailConfirmation, options.ResendEmailConfirmationPerEmail
         }.All(rule => rule.PermitLimit > 0 && rule.WindowMinutes > 0);
 
     private static void AddPolicy(

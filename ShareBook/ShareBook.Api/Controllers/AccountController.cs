@@ -37,7 +37,8 @@ public class AccountController(IUserService userService,
     IUnsubscribeRateLimiter unsubscribeRateLimiter,
     IRecaptchaService recaptchaService,
     ILoginCaptchaChallenge loginCaptchaChallenge,
-    IPasswordRecoveryRateLimiter passwordRecoveryRateLimiter) : ControllerBase
+    IPasswordRecoveryRateLimiter passwordRecoveryRateLimiter,
+    IEmailConfirmationRateLimiter emailConfirmationRateLimiter) : ControllerBase
 {
     private readonly IUserService _userService = userService;
     private readonly IApplicationSignInManager _signManager = signManager;
@@ -50,6 +51,7 @@ public class AccountController(IUserService userService,
     private readonly IRecaptchaService _recaptchaService = recaptchaService;
     private readonly ILoginCaptchaChallenge _loginCaptchaChallenge = loginCaptchaChallenge;
     private readonly IPasswordRecoveryRateLimiter _passwordRecoveryRateLimiter = passwordRecoveryRateLimiter;
+    private readonly IEmailConfirmationRateLimiter _emailConfirmationRateLimiter = emailConfirmationRateLimiter;
 
     #region GET
 
@@ -123,16 +125,16 @@ public class AccountController(IUserService userService,
     [EnableRateLimiting(ApiRateLimitPolicies.Register)]
     [ProducesResponseType(typeof(object), 200)]
     [ProducesResponseType(409)]
-    public async Task<IActionResult> Post([FromBody] RegisterUserDTO registerUserDto, [FromServices] SigningConfigurations signingConfigurations, [FromServices] TokenConfigurations tokenConfigurations)
+    public async Task<IActionResult> Post([FromBody] RegisterUserDTO registerUserDto)
     {
         var result = await _userService.InsertAsync(registerUserDto);
 
         if (result.Success)
         {
-            if (registerUserDto.Age > 12)
-                return Ok(_signManager.GenerateTokenAndSetIdentity(result.Value!, signingConfigurations, tokenConfigurations));
-            else
-                return Ok(new Result(SuccessMessage: "Seu cadastro foi realizado com sucesso. Confirme o e-mail da conta e foi enviado outro e-mail aos pais solicitando o consentimento. Vamos avisar quando seu acesso for liberado. Obrigado."));
+            var message = registerUserDto.Age < 12
+                ? "Cadastro realizado. Confira seu e-mail e peça ao responsável para confirmar o consentimento. Vamos avisar quando seu acesso estiver liberado."
+                : "Cadastro realizado. Confira seu e-mail para confirmar sua conta.";
+            return Ok(new Result(message));
         }
             
 
@@ -211,13 +213,16 @@ public class AccountController(IUserService userService,
     }
 
     [HttpPost("ResendEmailConfirmation")]
-    [Authorize("Bearer")]
     [EnableRateLimiting(ApiRateLimitPolicies.ResendEmailConfirmation)]
     [ProducesResponseType(typeof(Result), 200)]
     [ProducesResponseType(429)]
-    public async Task<IActionResult> ResendEmailConfirmationAsync()
+    public async Task<IActionResult> ResendEmailConfirmationAsync([FromBody] ResendEmailConfirmationVM model)
     {
-        var result = await _userService.ResendEmailConfirmationAsync(_currentUserAccessor.RequireUserId());
+        var rateLimitResult = _emailConfirmationRateLimiter.TryAcquire(model.Email);
+        if (!rateLimitResult.IsAllowed)
+            return Ok(new Result("Se sua conta ainda precisar de confirmação, enviaremos um novo link para o seu e-mail."));
+
+        var result = await _userService.ResendEmailConfirmationAsync(model.Email);
         return Ok(result);
     }
 

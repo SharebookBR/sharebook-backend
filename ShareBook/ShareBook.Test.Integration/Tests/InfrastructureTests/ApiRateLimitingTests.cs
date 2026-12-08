@@ -63,11 +63,10 @@ public class ApiRateLimitingTests
             recaptchaReactive = captcha
         });
 
-        known.StatusCode.Should().Be(HttpStatusCode.OK);
-        unknown.StatusCode.Should().Be(HttpStatusCode.OK);
-
         var knownBody = await known.Content.ReadAsStringAsync();
         var unknownBody = await unknown.Content.ReadAsStringAsync();
+        known.StatusCode.Should().Be(HttpStatusCode.OK);
+        unknown.StatusCode.Should().Be(HttpStatusCode.OK);
         knownBody.Should().Contain("Se houver uma conta com este e-mail, enviaremos as instruções para recuperação da senha.");
         unknownBody.Should().Be(knownBody);
     }
@@ -92,6 +91,29 @@ public class ApiRateLimitingTests
 
         var secondUse = await client.PutAsJsonAsync("/api/Account/ConfirmEmail", new { token });
         secondUse.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task ResendEmailConfirmation_IsPublicAndDoesNotRevealWhetherTheAccountExists()
+    {
+        using var factory = new ShareBookWebAppFactory();
+        var knownEmail = $"unconfirmed-resend-{Guid.NewGuid():N}@example.com";
+        await SeedUnconfirmedUserAsync(factory, "resend-confirmation-token", knownEmail);
+        using var client = factory.CreateClient();
+
+        var known = await client.PostAsJsonAsync("/api/Account/ResendEmailConfirmation", new
+        {
+            email = knownEmail
+        });
+        var unknown = await client.PostAsJsonAsync("/api/Account/ResendEmailConfirmation", new
+        {
+            email = "unknown-confirmation@example.com"
+        });
+
+        var knownBody = await known.Content.ReadAsStringAsync();
+        known.StatusCode.Should().Be(HttpStatusCode.OK);
+        unknown.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await unknown.Content.ReadAsStringAsync()).Should().Be(knownBody);
     }
 
     [Fact]
@@ -197,14 +219,17 @@ public class ApiRateLimitingTests
         await context.SaveChangesAsync();
     }
 
-    private static async Task<Guid> SeedUnconfirmedUserAsync(ShareBookWebAppFactory factory, string token)
+    private static async Task<Guid> SeedUnconfirmedUserAsync(
+        ShareBookWebAppFactory factory,
+        string token,
+        string email = "unconfirmed@example.com")
     {
         using var scope = factory.Services.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         var user = new User
         {
             Name = "Unconfirmed Test User",
-            Email = "unconfirmed@example.com",
+            Email = email,
             Password = "not-used",
             PasswordSalt = "not-used",
             EmailConfirmed = false,

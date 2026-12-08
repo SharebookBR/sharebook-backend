@@ -304,5 +304,25 @@ public class UserServiceTests
         Assert.Equal("E-mail ou senha inválidos.", result.Messages[0]);
         Assert.False(result.Success);
     }
+
+    [Fact]
+    public async Task LoginUnconfirmedEmail_DoesNotCreateAnAuthenticatedSession()
+    {
+        await using var context = CreateContext();
+        var user = UserMock.GetGrantee();
+        user.EmailConfirmed = false;
+        context.Users.Add(user);
+        await context.SaveChangesAsync();
+
+        var service = CreateService(context);
+        var result = await service.AuthenticationByEmailAndPasswordAsync(new User
+        {
+            Email = "walter@sharebook.com",
+            Password = "123456"
+        });
+
+        Assert.False(result.Success);
+        Assert.Equal("Confirme seu e-mail antes de entrar.", result.Messages[0]);
+    }
     #endregion
 }

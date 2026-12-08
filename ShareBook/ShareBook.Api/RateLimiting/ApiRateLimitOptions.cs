@@ -29,5 +29,7 @@ public sealed class ApiRateLimitOptions
     // Por usuário autenticado (cai para IP se não houver usuário).
     public RateLimitRule BookCreate { get; set; } = new() { PermitLimit = 10, WindowMinutes = 1440 };
     public RateLimitRule BookCancel { get; set; } = new() { PermitLimit = 20, WindowMinutes = 60 };
+    // Reenvio é público porque a conta ainda não pode entrar; limite complementar usa hash do e-mail.
     public RateLimitRule ResendEmailConfirmation { get; set; } = new() { PermitLimit = 3, WindowMinutes = 60 };
+    public RateLimitRule ResendEmailConfirmationPerEmail { get; set; } = new() { PermitLimit = 3, WindowMinutes = 60 };
 }

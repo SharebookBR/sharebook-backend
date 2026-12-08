@@ -18,7 +18,7 @@ public interface IUserService : IBaseService<User>
     Task<Result> GenerateHashCodePasswordAndSendEmailToUserAsync(string email);
     Task<Result> ConfirmHashCodePasswordAsync(string hashCodePassword);
     Task<Result> ConfirmEmailAsync(string token);
-    Task<Result> ResendEmailConfirmationAsync(Guid userId);
+    Task<Result> ResendEmailConfirmationAsync(string email);
     IList<User> GetAdmins();
     Task<IList<User>> GetByBookCategoryAffinityAsync(Guid bookCategoryId);
     Task<UserStatsDTO> GetStatsAsync(Guid? userId);

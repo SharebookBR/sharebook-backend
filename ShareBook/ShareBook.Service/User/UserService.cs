@@ -78,6 +78,12 @@ public class UserService(IUserRepository userRepository, IBookRepository bookRep
         if (!IsValidPassword(user, decryptedPass))
             return AuthenticationFailed(result);
 
+        if (!user.EmailConfirmed)
+        {
+            result.Messages.Add("Confirme seu e-mail antes de entrar.");
+            return result;
+        }
+
         if (!user.Active)
         {
             result.Messages.Add("Usuário com acesso temporariamente suspenso.");
@@ -262,20 +268,21 @@ public class UserService(IUserRepository userRepository, IBookRepository bookRep
 
         if (user == null || !user.EmailConfirmationTokenIsValid(token, _timeProvider.GetUtcNow().UtcDateTime))
         {
-            result.Messages.Add("Este link de confirmação é inválido ou expirou. Entre na sua conta para receber um novo link.");
+            result.Messages.Add("Este link de confirmação é inválido ou expirou. Informe seu e-mail para receber um novo link.");
             return result;
         }
 
         user.ConfirmEmail();
         await _repository.UpdateAsync(user);
-        result.SuccessMessage = "E-mail confirmado. Agora você já pode solicitar e cadastrar livros.";
+        result.SuccessMessage = "E-mail confirmado. Entre na sua conta para continuar.";
         return result;
     }
 
-    public async Task<Result> ResendEmailConfirmationAsync(Guid userId)
+    public async Task<Result> ResendEmailConfirmationAsync(string email)
     {
         var result = new Result { SuccessMessage = EmailConfirmationResentMessage };
-        var user = await _repository.FindAsync(userId);
+        var normalizedEmail = email?.Trim().ToLowerInvariant();
+        var user = await _repository.FindAsync(u => u.Email == normalizedEmail);
 
         if (user == null || user.EmailConfirmed)
             return result;
