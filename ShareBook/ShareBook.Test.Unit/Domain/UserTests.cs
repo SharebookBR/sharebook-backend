@@ -78,4 +78,23 @@ public class UserTests
         var user = new User() { LastLogin = DateTime.UtcNow.AddSeconds(-31) };
         Assert.False(user.IsBruteForceLogin());
     }
+
+    [Fact]
+    public void EmailConfirmationToken_IsSingleUseAndExpires()
+    {
+        var now = DateTime.UtcNow;
+        var user = new User();
+
+        user.GenerateEmailConfirmationToken(now.AddHours(24));
+
+        Assert.False(user.EmailConfirmed);
+        Assert.True(user.EmailConfirmationTokenIsValid(user.EmailConfirmationToken!, now));
+        Assert.False(user.EmailConfirmationTokenIsValid(user.EmailConfirmationToken!, now.AddHours(24)));
+
+        user.ConfirmEmail();
+
+        Assert.True(user.EmailConfirmed);
+        Assert.Null(user.EmailConfirmationToken);
+        Assert.Null(user.EmailConfirmationExpiresAt);
+    }
 }

@@ -128,6 +128,9 @@ public class BookController(IBookService bookService,
         if (user is null)
             return Unauthorized();
 
+        if (!_IsAdmin(user) && !user.EmailConfirmed)
+            throw new ShareBookException(ShareBookException.Error.Forbidden, "Confirme seu e-mail antes de cadastrar um livro.");
+
         if (!_IsAdmin(user) && await _service.IsFirstBookForUserAsync(user.Id))
         {
             var captchaResult = await _recaptchaService.ValidateAsync(createBookVM.RecaptchaReactive ?? string.Empty);
@@ -589,6 +592,9 @@ public class BookController(IBookService bookService,
         User? user = await GetUserAsync();
         if (user == null)
             return Unauthorized();
+
+        if (!_IsAdmin(user) && !user.EmailConfirmed)
+            throw new ShareBookException(ShareBookException.Error.Forbidden, "Confirme seu e-mail antes de solicitar um livro.");
 
         if (await _IsDonatorAsync(requestBookVM.BookId, user) && !_IsAdmin(user)) //Permitido solicitar o próprio livro somente para Admin
             throw new ShareBookException("Não é possível solicitar este livro porque ele foi cadastrado por você.");

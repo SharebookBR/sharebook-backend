@@ -56,12 +56,23 @@ public class BookUserServiceTests
         currentUserAccessorMock.Setup(x => x.RequireUserId()).Returns(currentUserId);
     }
 
-    private static ApplicationDbContext CreateContext()
+    private ApplicationDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<ApplicationDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
             .Options;
-        return new ApplicationDbContext(options);
+        var context = new ApplicationDbContext(options);
+        context.Users.Add(new User
+        {
+            Id = currentUserAccessorMock.Object.RequireUserId(),
+            Name = "Pessoa confirmada",
+            Email = "confirmed@example.com",
+            Password = "not-used",
+            PasswordSalt = "not-used",
+            EmailConfirmed = true
+        });
+        context.SaveChanges();
+        return context;
     }
 
     [Fact]
@@ -80,6 +91,23 @@ public class BookUserServiceTests
         var insertedRequest = await context.BookUser.SingleOrDefaultAsync(bu => bu.BookId == bookId);
         Assert.NotNull(insertedRequest);
         Assert.Equal(reason, insertedRequest.Reason);
+    }
+
+    [Fact]
+    public async Task RequestBook_WithUnconfirmedEmail_IsRejectedBeforeCreatingRequest()
+    {
+        await using var context = CreateContext();
+        var currentUserId = currentUserAccessorMock.Object.RequireUserId();
+        var user = await context.Users.SingleAsync(x => x.Id == currentUserId);
+        user.EmailConfirmed = false;
+        await context.SaveChangesAsync();
+
+        var service = CreateService(context);
+
+        var exception = await Assert.ThrowsAsync<ShareBookException>(() => service.InsertAsync(bookId, "quero muito"));
+
+        Assert.Contains("Confirme seu e-mail", exception.Message);
+        Assert.Empty(context.BookUser);
     }
 
     [Fact]

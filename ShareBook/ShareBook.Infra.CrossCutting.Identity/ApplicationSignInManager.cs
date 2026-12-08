@@ -42,6 +42,7 @@ public class ApplicationSignInManager : IApplicationSignInManager
             accessToken = token,
             name = user.Name,
             email = user.Email,
+            emailConfirmed = user.EmailConfirmed,
             userId = user.Id,
             profile = user.Profile.ToString(),
             message = "OK"

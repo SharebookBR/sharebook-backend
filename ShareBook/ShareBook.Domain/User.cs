@@ -18,6 +18,9 @@ public class User : BaseEntity
     public string PasswordSalt { get; set; } = string.Empty;
     public string? HashCodePassword { get; set; }
     public DateTime HashCodePasswordExpiryDate { get; set; }
+    public bool EmailConfirmed { get; set; } = true;
+    public string? EmailConfirmationToken { get; set; }
+    public DateTime? EmailConfirmationExpiresAt { get; set; }
     public DateTime LastLogin { get; set; } = DateTime.UtcNow;
     public string? Linkedin { get; set; }
     public string? Instagram { get; set; }
@@ -60,6 +63,27 @@ public class User : BaseEntity
          => hashCodePassword == this.HashCodePassword
             && (this.HashCodePasswordExpiryDate.Date == DateTime.UtcNow.AddDays(1).Date
                || this.HashCodePasswordExpiryDate.Date == DateTime.UtcNow.Date);
+
+    public void GenerateEmailConfirmationToken(DateTime expiresAt)
+    {
+        EmailConfirmed = false;
+        EmailConfirmationToken = Guid.NewGuid().ToString("N");
+        EmailConfirmationExpiresAt = expiresAt;
+    }
+
+    public bool EmailConfirmationTokenIsValid(string token, DateTime now)
+        => !EmailConfirmed
+           && !string.IsNullOrWhiteSpace(EmailConfirmationToken)
+           && EmailConfirmationToken == token
+           && EmailConfirmationExpiresAt.HasValue
+           && EmailConfirmationExpiresAt.Value > now;
+
+    public void ConfirmEmail()
+    {
+        EmailConfirmed = true;
+        EmailConfirmationToken = null;
+        EmailConfirmationExpiresAt = null;
+    }
 
     public void Change(string email, string name, string? linkedin, string? instagram, string? phone, bool AllowSendingEmail)
     {

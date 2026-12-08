@@ -47,6 +47,7 @@ public class UserService(IUserRepository userRepository, IBookRepository bookRep
     private const string DuplicateEmailMessage = "Este e-mail já está cadastrado. Tente entrar ou use \"Esqueci minha senha\" para recuperar o acesso.";
     private const string InvalidCredentialsMessage = "E-mail ou senha inválidos.";
     private const string PasswordRecoveryAcceptedMessage = "Se houver uma conta com este e-mail, enviaremos as instruções para recuperação da senha.";
+    private const string EmailConfirmationResentMessage = "Se sua conta ainda precisar de confirmação, enviaremos um novo link para o seu e-mail.";
 
     #region Public
 
@@ -119,10 +120,12 @@ public class UserService(IUserRepository userRepository, IBookRepository bookRep
         if (result.Success)
         {
             user = GetUserEncryptedPass(user);
+            user.GenerateEmailConfirmationToken(_timeProvider.GetUtcNow().UtcDateTime.AddHours(24));
             try
             {
                 var insertedUser = await _repository.InsertAsync(user);
                 await _onboardingJourneyService.EnrollAsync(insertedUser);
+                await _userEmailService.SendEmailConfirmationAsync(insertedUser);
                 result.Value = UserCleanup(insertedUser);
             }
             catch (Exception ex) when (DuplicateEmailExceptionDetector.IsDuplicateEmail(ex))
@@ -249,6 +252,37 @@ public class UserService(IUserRepository userRepository, IBookRepository bookRep
         else
             result.Value = UserCleanup(userConfirmedHashCodePassword);
 
+        return result;
+    }
+
+    public async Task<Result> ConfirmEmailAsync(string token)
+    {
+        var result = new Result();
+        var user = await _repository.FindAsync(u => u.EmailConfirmationToken != null && u.EmailConfirmationToken == token);
+
+        if (user == null || !user.EmailConfirmationTokenIsValid(token, _timeProvider.GetUtcNow().UtcDateTime))
+        {
+            result.Messages.Add("Este link de confirmação é inválido ou expirou. Entre na sua conta para receber um novo link.");
+            return result;
+        }
+
+        user.ConfirmEmail();
+        await _repository.UpdateAsync(user);
+        result.SuccessMessage = "E-mail confirmado. Agora você já pode solicitar e cadastrar livros.";
+        return result;
+    }
+
+    public async Task<Result> ResendEmailConfirmationAsync(Guid userId)
+    {
+        var result = new Result { SuccessMessage = EmailConfirmationResentMessage };
+        var user = await _repository.FindAsync(userId);
+
+        if (user == null || user.EmailConfirmed)
+            return result;
+
+        user.GenerateEmailConfirmationToken(_timeProvider.GetUtcNow().UtcDateTime.AddHours(24));
+        await _repository.UpdateAsync(user);
+        await _userEmailService.SendEmailConfirmationAsync(user);
         return result;
     }
 

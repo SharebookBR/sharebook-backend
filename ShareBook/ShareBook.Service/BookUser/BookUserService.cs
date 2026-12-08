@@ -65,6 +65,14 @@ public class BookUserService(
 
         try
         {
+            var requestingUserId = _currentUserAccessor.RequireUserId();
+            var requestingUser = await _context.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == requestingUserId);
+            if (requestingUser == null)
+                throw new ShareBookException(ShareBookException.Error.NotFound, "Usuário não encontrado.");
+
+            if (requestingUser.Profile != Profile.Administrator && !requestingUser.EmailConfirmed)
+                throw new ShareBookException(ShareBookException.Error.Forbidden, "Confirme seu e-mail antes de solicitar um livro.");
+
             // Read, insert and limit validation must share the same serializable transaction.
             bookRequested = await _bookService.GetBookWithAllUsersAsync(bookId);
             if (bookRequested == null)
@@ -76,7 +84,7 @@ public class BookUserService(
             bookUser = new BookUser()
             {
                 BookId = bookId,
-                UserId = _currentUserAccessor.RequireUserId(),
+                UserId = requestingUserId,
                 Reason = reason,
                 NickName = $"Interessado {bookRequested.TotalInterested() + 1}"
             };

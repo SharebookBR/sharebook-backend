@@ -488,6 +488,7 @@ public class EmailTemplateTests
             "ContactUsNotificationTemplate.html",
             "EbookApprovedTemplate.html",
             "EbookWaitingApprovalTemplate.html",
+            "EmailConfirmationTemplate.html",
             "ForgotPasswordTemplate.html",
             "NewBookNotifyTemplate.html",
             "ParentAprovedNotifyUser.html",

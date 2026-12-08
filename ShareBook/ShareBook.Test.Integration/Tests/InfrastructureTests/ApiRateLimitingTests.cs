@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using ShareBook.Domain;
 using ShareBook.Repository;
@@ -69,6 +70,28 @@ public class ApiRateLimitingTests
         var unknownBody = await unknown.Content.ReadAsStringAsync();
         knownBody.Should().Contain("Se houver uma conta com este e-mail, enviaremos as instruções para recuperação da senha.");
         unknownBody.Should().Be(knownBody);
+    }
+
+    [Fact]
+    public async Task ConfirmEmail_ConsumesTheTokenAndUnlocksTheAccount()
+    {
+        using var factory = new ShareBookWebAppFactory();
+        const string token = "confirmation-token";
+        var userId = await SeedUnconfirmedUserAsync(factory, token);
+        using var client = factory.CreateClient();
+
+        var response = await client.PutAsJsonAsync("/api/Account/ConfirmEmail", new { token });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var scope = factory.Services.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var user = await context.Users.SingleAsync(x => x.Id == userId);
+        user.EmailConfirmed.Should().BeTrue();
+        user.EmailConfirmationToken.Should().BeNull();
+        user.EmailConfirmationExpiresAt.Should().BeNull();
+
+        var secondUse = await client.PutAsJsonAsync("/api/Account/ConfirmEmail", new { token });
+        secondUse.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
     [Fact]
@@ -172,5 +195,25 @@ public class ApiRateLimitingTests
             LastLogin = DateTime.UtcNow.AddMinutes(-1)
         });
         await context.SaveChangesAsync();
+    }
+
+    private static async Task<Guid> SeedUnconfirmedUserAsync(ShareBookWebAppFactory factory, string token)
+    {
+        using var scope = factory.Services.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var user = new User
+        {
+            Name = "Unconfirmed Test User",
+            Email = "unconfirmed@example.com",
+            Password = "not-used",
+            PasswordSalt = "not-used",
+            EmailConfirmed = false,
+            EmailConfirmationToken = token,
+            EmailConfirmationExpiresAt = DateTime.UtcNow.AddHours(1),
+            LastLogin = DateTime.UtcNow.AddMinutes(-1)
+        };
+        context.Users.Add(user);
+        await context.SaveChangesAsync();
+        return user.Id;
     }
 }

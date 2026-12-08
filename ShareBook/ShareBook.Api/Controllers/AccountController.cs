@@ -132,7 +132,7 @@ public class AccountController(IUserService userService,
             if (registerUserDto.Age > 12)
                 return Ok(_signManager.GenerateTokenAndSetIdentity(result.Value!, signingConfigurations, tokenConfigurations));
             else
-                return Ok(new Result(SuccessMessage: "Seu cadastro foi realizado com sucesso. Foi enviado um e-mail para os pais solicitando o consentimento. Vamos avisar por e-mail quando seu acesso for liberado. Obrigado."));
+                return Ok(new Result(SuccessMessage: "Seu cadastro foi realizado com sucesso. Confirme o e-mail da conta e foi enviado outro e-mail aos pais solicitando o consentimento. Vamos avisar quando seu acesso for liberado. Obrigado."));
         }
             
 
@@ -207,6 +207,17 @@ public class AccountController(IUserService userService,
         }
 
         var result = await _userService.GenerateHashCodePasswordAndSendEmailToUserAsync(forgotMyPasswordVM.Email);
+        return Ok(result);
+    }
+
+    [HttpPost("ResendEmailConfirmation")]
+    [Authorize("Bearer")]
+    [EnableRateLimiting(ApiRateLimitPolicies.ResendEmailConfirmation)]
+    [ProducesResponseType(typeof(Result), 200)]
+    [ProducesResponseType(429)]
+    public async Task<IActionResult> ResendEmailConfirmationAsync()
+    {
+        var result = await _userService.ResendEmailConfirmationAsync(_currentUserAccessor.RequireUserId());
         return Ok(result);
     }
 
@@ -292,6 +303,15 @@ public class AccountController(IUserService userService,
         
         await _userService.ParentAprovalAsync(ParentHashCodeAproval);
         return Ok();
+    }
+
+    [HttpPut("ConfirmEmail")]
+    [ProducesResponseType(typeof(Result), 200)]
+    [ProducesResponseType(typeof(Result), 400)]
+    public async Task<IActionResult> ConfirmEmailAsync([FromBody] ConfirmEmailVM model)
+    {
+        var result = await _userService.ConfirmEmailAsync(model.Token);
+        return result.Success ? Ok(result) : BadRequest(result);
     }
 
     #endregion PUT

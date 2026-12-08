@@ -38,6 +38,12 @@ public class UserMap : IEntityTypeConfiguration<User>
         entityBuilder.Property(t => t.HashCodePassword)
             .HasMaxLength(200);
 
+        entityBuilder.Property(t => t.EmailConfirmed)
+            .HasDefaultValue(true);
+
+        entityBuilder.Property(t => t.EmailConfirmationToken)
+            .HasMaxLength(200);
+
         // Removido HasColumnType específico - EF Core escolhe automaticamente
 
         entityBuilder.HasMany(t => t.BooksDonated)
