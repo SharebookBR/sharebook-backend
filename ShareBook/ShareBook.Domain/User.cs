@@ -64,17 +64,29 @@ public class User : BaseEntity
             && (this.HashCodePasswordExpiryDate.Date == DateTime.UtcNow.AddDays(1).Date
                || this.HashCodePasswordExpiryDate.Date == DateTime.UtcNow.Date);
 
-    public void GenerateEmailConfirmationToken(DateTime expiresAt)
+    /// <summary>
+    /// Gera um código de confirmação de seis dígitos e persiste somente seu hash.
+    /// O nome da coluna é legado do fluxo anterior por link; ela não guarda mais um token utilizável.
+    /// </summary>
+    public string GenerateEmailConfirmationCode(DateTime expiresAt)
     {
         EmailConfirmed = false;
-        EmailConfirmationToken = Guid.NewGuid().ToString("N");
+        var code = System.Security.Cryptography.RandomNumberGenerator
+            .GetInt32(0, 1_000_000)
+            .ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
+
+        EmailConfirmationToken = HashEmailConfirmationCode(code);
         EmailConfirmationExpiresAt = expiresAt;
+        return code;
     }
 
-    public bool EmailConfirmationTokenIsValid(string token, DateTime now)
+    public bool EmailConfirmationCodeIsValid(string code, DateTime now)
         => !EmailConfirmed
            && !string.IsNullOrWhiteSpace(EmailConfirmationToken)
-           && EmailConfirmationToken == token
+           && code?.Length == 6
+           && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+               System.Text.Encoding.UTF8.GetBytes(EmailConfirmationToken),
+               System.Text.Encoding.UTF8.GetBytes(HashEmailConfirmationCode(code)))
            && EmailConfirmationExpiresAt.HasValue
            && EmailConfirmationExpiresAt.Value > now;
 
@@ -84,6 +96,10 @@ public class User : BaseEntity
         EmailConfirmationToken = null;
         EmailConfirmationExpiresAt = null;
     }
+
+    private static string HashEmailConfirmationCode(string code)
+        => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(code)));
 
     public void Change(string email, string name, string? linkedin, string? instagram, string? phone, bool AllowSendingEmail)
     {

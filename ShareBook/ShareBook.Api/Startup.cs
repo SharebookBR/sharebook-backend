@@ -87,6 +87,7 @@ public class Startup(IConfiguration configuration)
         services.AddSingleton<IUnsubscribeRateLimiter, UnsubscribeRateLimiter>();
         services.AddSingleton<IPasswordRecoveryRateLimiter, PasswordRecoveryRateLimiter>();
         services.AddSingleton<IEmailConfirmationRateLimiter, EmailConfirmationRateLimiter>();
+        services.AddSingleton<IEmailConfirmationCodeRateLimiter, EmailConfirmationCodeRateLimiter>();
 
         services.Configure<ImageSettings>(options => Configuration.GetSection("ImageSettings").Bind(options));
 

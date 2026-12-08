@@ -38,7 +38,8 @@ public class AccountController(IUserService userService,
     IRecaptchaService recaptchaService,
     ILoginCaptchaChallenge loginCaptchaChallenge,
     IPasswordRecoveryRateLimiter passwordRecoveryRateLimiter,
-    IEmailConfirmationRateLimiter emailConfirmationRateLimiter) : ControllerBase
+    IEmailConfirmationRateLimiter emailConfirmationRateLimiter,
+    IEmailConfirmationCodeRateLimiter emailConfirmationCodeRateLimiter) : ControllerBase
 {
     private readonly IUserService _userService = userService;
     private readonly IApplicationSignInManager _signManager = signManager;
@@ -52,6 +53,7 @@ public class AccountController(IUserService userService,
     private readonly ILoginCaptchaChallenge _loginCaptchaChallenge = loginCaptchaChallenge;
     private readonly IPasswordRecoveryRateLimiter _passwordRecoveryRateLimiter = passwordRecoveryRateLimiter;
     private readonly IEmailConfirmationRateLimiter _emailConfirmationRateLimiter = emailConfirmationRateLimiter;
+    private readonly IEmailConfirmationCodeRateLimiter _emailConfirmationCodeRateLimiter = emailConfirmationCodeRateLimiter;
 
     #region GET
 
@@ -220,9 +222,9 @@ public class AccountController(IUserService userService,
     {
         var rateLimitResult = _emailConfirmationRateLimiter.TryAcquire(model.Email);
         if (!rateLimitResult.IsAllowed)
-            return Ok(new Result("Se sua conta ainda precisar de confirmação, enviaremos um novo link para o seu e-mail."));
+            return Ok(new Result("Se sua conta ainda precisar de confirmação, enviaremos um código para o seu e-mail."));
 
-        var result = await _userService.ResendEmailConfirmationAsync(model.Email);
+        var result = await _userService.SendEmailConfirmationCodeAsync(model.Email);
         return Ok(result);
     }
 
@@ -311,11 +313,16 @@ public class AccountController(IUserService userService,
     }
 
     [HttpPut("ConfirmEmail")]
+    [EnableRateLimiting(ApiRateLimitPolicies.ConfirmEmailCode)]
     [ProducesResponseType(typeof(Result), 200)]
     [ProducesResponseType(typeof(Result), 400)]
     public async Task<IActionResult> ConfirmEmailAsync([FromBody] ConfirmEmailVM model)
     {
-        var result = await _userService.ConfirmEmailAsync(model.Token);
+        var rateLimitResult = _emailConfirmationCodeRateLimiter.TryAcquire(model.Email);
+        if (!rateLimitResult.IsAllowed)
+            return BadRequest(new Result("O código é inválido ou expirou. Envie um novo código e tente novamente."));
+
+        var result = await _userService.ConfirmEmailCodeAsync(model.Email, model.Code);
         return result.Success ? Ok(result) : BadRequest(result);
     }
 

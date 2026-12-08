@@ -26,11 +26,11 @@ public class UserEmailService(IEmailService emailService, IEmailTemplate emailTe
         await _emailService.SendAsync(user.Email, user.Name, html, title);
     }
 
-    public async Task SendEmailConfirmationAsync(User user)
+    public async Task SendEmailConfirmationCodeAsync(User user, string code)
     {
         var vm = new
         {
-            LinkEmailConfirmation = $"{_serverSettings.FrontendUrl}/confirmar-email/{user.EmailConfirmationToken}",
+            EmailConfirmationCode = code,
             User = user,
         };
         var html = await _emailTemplate.GenerateHtmlFromTemplateAsync("EmailConfirmationTemplate", vm);

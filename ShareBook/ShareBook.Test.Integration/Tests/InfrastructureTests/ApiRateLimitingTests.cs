@@ -72,24 +72,31 @@ public class ApiRateLimitingTests
     }
 
     [Fact]
-    public async Task ConfirmEmail_ConsumesTheTokenAndUnlocksTheAccount()
+    public async Task ConfirmEmail_ConsumesTheCodeAndUnlocksTheAccount()
     {
         using var factory = new ShareBookWebAppFactory();
-        const string token = "confirmation-token";
-        var userId = await SeedUnconfirmedUserAsync(factory, token);
+        var confirmation = await SeedUnconfirmedUserAsync(factory);
         using var client = factory.CreateClient();
 
-        var response = await client.PutAsJsonAsync("/api/Account/ConfirmEmail", new { token });
+        var response = await client.PutAsJsonAsync("/api/Account/ConfirmEmail", new
+        {
+            email = "unconfirmed@example.com",
+            code = confirmation.Code
+        });
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         using var scope = factory.Services.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        var user = await context.Users.SingleAsync(x => x.Id == userId);
+        var user = await context.Users.SingleAsync(x => x.Id == confirmation.UserId);
         user.EmailConfirmed.Should().BeTrue();
         user.EmailConfirmationToken.Should().BeNull();
         user.EmailConfirmationExpiresAt.Should().BeNull();
 
-        var secondUse = await client.PutAsJsonAsync("/api/Account/ConfirmEmail", new { token });
+        var secondUse = await client.PutAsJsonAsync("/api/Account/ConfirmEmail", new
+        {
+            email = "unconfirmed@example.com",
+            code = confirmation.Code
+        });
         secondUse.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
@@ -98,7 +105,7 @@ public class ApiRateLimitingTests
     {
         using var factory = new ShareBookWebAppFactory();
         var knownEmail = $"unconfirmed-resend-{Guid.NewGuid():N}@example.com";
-        await SeedUnconfirmedUserAsync(factory, "resend-confirmation-token", knownEmail);
+        await SeedUnconfirmedUserAsync(factory, knownEmail);
         using var client = factory.CreateClient();
 
         var known = await client.PostAsJsonAsync("/api/Account/ResendEmailConfirmation", new
@@ -219,9 +226,8 @@ public class ApiRateLimitingTests
         await context.SaveChangesAsync();
     }
 
-    private static async Task<Guid> SeedUnconfirmedUserAsync(
+    private static async Task<(Guid UserId, string Code)> SeedUnconfirmedUserAsync(
         ShareBookWebAppFactory factory,
-        string token,
         string email = "unconfirmed@example.com")
     {
         using var scope = factory.Services.CreateScope();
@@ -232,13 +238,11 @@ public class ApiRateLimitingTests
             Email = email,
             Password = "not-used",
             PasswordSalt = "not-used",
-            EmailConfirmed = false,
-            EmailConfirmationToken = token,
-            EmailConfirmationExpiresAt = DateTime.UtcNow.AddHours(1),
             LastLogin = DateTime.UtcNow.AddMinutes(-1)
         };
+        var code = user.GenerateEmailConfirmationCode(DateTime.UtcNow.AddMinutes(10));
         context.Users.Add(user);
         await context.SaveChangesAsync();
-        return user.Id;
+        return (user.Id, code);
     }
 }

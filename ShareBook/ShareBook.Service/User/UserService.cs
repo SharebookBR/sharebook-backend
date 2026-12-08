@@ -47,7 +47,7 @@ public class UserService(IUserRepository userRepository, IBookRepository bookRep
     private const string DuplicateEmailMessage = "Este e-mail já está cadastrado. Tente entrar ou use \"Esqueci minha senha\" para recuperar o acesso.";
     private const string InvalidCredentialsMessage = "E-mail ou senha inválidos.";
     private const string PasswordRecoveryAcceptedMessage = "Se houver uma conta com este e-mail, enviaremos as instruções para recuperação da senha.";
-    private const string EmailConfirmationResentMessage = "Se sua conta ainda precisar de confirmação, enviaremos um novo link para o seu e-mail.";
+    private const string EmailConfirmationCodeSentMessage = "Se sua conta ainda precisar de confirmação, enviaremos um código para o seu e-mail.";
 
     #region Public
 
@@ -126,12 +126,10 @@ public class UserService(IUserRepository userRepository, IBookRepository bookRep
         if (result.Success)
         {
             user = GetUserEncryptedPass(user);
-            user.GenerateEmailConfirmationToken(_timeProvider.GetUtcNow().UtcDateTime.AddHours(24));
             try
             {
                 var insertedUser = await _repository.InsertAsync(user);
                 await _onboardingJourneyService.EnrollAsync(insertedUser);
-                await _userEmailService.SendEmailConfirmationAsync(insertedUser);
                 result.Value = UserCleanup(insertedUser);
             }
             catch (Exception ex) when (DuplicateEmailExceptionDetector.IsDuplicateEmail(ex))
@@ -261,14 +259,15 @@ public class UserService(IUserRepository userRepository, IBookRepository bookRep
         return result;
     }
 
-    public async Task<Result> ConfirmEmailAsync(string token)
+    public async Task<Result> ConfirmEmailCodeAsync(string email, string code)
     {
         var result = new Result();
-        var user = await _repository.FindAsync(u => u.EmailConfirmationToken != null && u.EmailConfirmationToken == token);
+        var normalizedEmail = email?.Trim().ToLowerInvariant();
+        var user = await _repository.FindAsync(u => u.Email == normalizedEmail);
 
-        if (user == null || !user.EmailConfirmationTokenIsValid(token, _timeProvider.GetUtcNow().UtcDateTime))
+        if (user == null || !user.EmailConfirmationCodeIsValid(code, _timeProvider.GetUtcNow().UtcDateTime))
         {
-            result.Messages.Add("Este link de confirmação é inválido ou expirou. Informe seu e-mail para receber um novo link.");
+            result.Messages.Add("O código é inválido ou expirou. Envie um novo código e tente novamente.");
             return result;
         }
 
@@ -278,18 +277,18 @@ public class UserService(IUserRepository userRepository, IBookRepository bookRep
         return result;
     }
 
-    public async Task<Result> ResendEmailConfirmationAsync(string email)
+    public async Task<Result> SendEmailConfirmationCodeAsync(string email)
     {
-        var result = new Result { SuccessMessage = EmailConfirmationResentMessage };
+        var result = new Result { SuccessMessage = EmailConfirmationCodeSentMessage };
         var normalizedEmail = email?.Trim().ToLowerInvariant();
         var user = await _repository.FindAsync(u => u.Email == normalizedEmail);
 
         if (user == null || user.EmailConfirmed)
             return result;
 
-        user.GenerateEmailConfirmationToken(_timeProvider.GetUtcNow().UtcDateTime.AddHours(24));
+        var code = user.GenerateEmailConfirmationCode(_timeProvider.GetUtcNow().UtcDateTime.AddMinutes(10));
         await _repository.UpdateAsync(user);
-        await _userEmailService.SendEmailConfirmationAsync(user);
+        await _userEmailService.SendEmailConfirmationCodeAsync(user, code);
         return result;
     }
 

@@ -80,16 +80,18 @@ public class UserTests
     }
 
     [Fact]
-    public void EmailConfirmationToken_IsSingleUseAndExpires()
+    public void EmailConfirmationCode_IsSingleUseAndExpires()
     {
         var now = DateTime.UtcNow;
         var user = new User();
 
-        user.GenerateEmailConfirmationToken(now.AddHours(24));
+        var code = user.GenerateEmailConfirmationCode(now.AddMinutes(10));
 
         Assert.False(user.EmailConfirmed);
-        Assert.True(user.EmailConfirmationTokenIsValid(user.EmailConfirmationToken!, now));
-        Assert.False(user.EmailConfirmationTokenIsValid(user.EmailConfirmationToken!, now.AddHours(24)));
+        Assert.NotEqual(code, user.EmailConfirmationToken);
+        Assert.True(user.EmailConfirmationCodeIsValid(code, now));
+        Assert.False(user.EmailConfirmationCodeIsValid("000000", now));
+        Assert.False(user.EmailConfirmationCodeIsValid(code, now.AddMinutes(10)));
 
         user.ConfirmEmail();
 

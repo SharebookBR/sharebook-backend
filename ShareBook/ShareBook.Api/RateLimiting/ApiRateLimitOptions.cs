@@ -32,4 +32,7 @@ public sealed class ApiRateLimitOptions
     // Reenvio é público porque a conta ainda não pode entrar; limite complementar usa hash do e-mail.
     public RateLimitRule ResendEmailConfirmation { get; set; } = new() { PermitLimit = 3, WindowMinutes = 60 };
     public RateLimitRule ResendEmailConfirmationPerEmail { get; set; } = new() { PermitLimit = 3, WindowMinutes = 60 };
+    // Tentativas de código são curtas para tornar inviável adivinhar 6 dígitos.
+    public RateLimitRule ConfirmEmailCode { get; set; } = new() { PermitLimit = 8, WindowMinutes = 10 };
+    public RateLimitRule ConfirmEmailCodePerEmail { get; set; } = new() { PermitLimit = 8, WindowMinutes = 10 };
 }
