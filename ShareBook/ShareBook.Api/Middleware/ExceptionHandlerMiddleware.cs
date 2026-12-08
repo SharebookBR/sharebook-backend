@@ -13,6 +13,10 @@ namespace ShareBook.Api.Middleware;
 
 public class ExceptionHandlerMiddleware(RequestDelegate next, ILogger<ExceptionHandlerMiddleware> logger)
 {
+    private const string CorrelationIdHeader = "X-Correlation-ID";
+    private const string InternalErrorMessage = "Ocorreu um erro interno. Informe o identificador de correlação ao suporte.";
+    private const string InvalidInputMessage = "A entrada fornecida não está em um formato válido.";
+
     private readonly RequestDelegate _next = next;
     private readonly ILogger<ExceptionHandlerMiddleware> _logger = logger;
 
@@ -44,24 +48,39 @@ public class ExceptionHandlerMiddleware(RequestDelegate next, ILogger<ExceptionH
             httpContext.Response.Clear();
             httpContext.Response.StatusCode = ex.StatusCode;
         }
-        catch (Exception ex)
+        catch (FormatException ex)
         {
-            _logger.LogError(ex, "Unhandled exception");
+            // Conversões de entrada, como GUIDs recebidos pela rota, não devem virar 500.
+            _logger.LogWarning(ex, "Invalid request input on {Path}", httpContext.Request.Path);
 
             var result = new Result();
-            result.Messages.Add(ex.ToString());
-
-            // detalhes do erro real pra facilitar o desenvolvimento.
-            if (ex is AggregateException)
-                result.Messages.Add(ex.InnerException?.ToString() ?? ex.ToString());
-
-            var jsonResponse = ToJson(result);
-
-            httpContext.Response.Clear();
-            httpContext.Response.StatusCode = StatusCodes.Status500InternalServerError;
-            httpContext.Response.Headers.TryAdd("Content-Type", "application/json");
-            await httpContext.Response.WriteAsync(jsonResponse);
+            result.Messages.Add(InvalidInputMessage);
+            await WriteJsonResponseAsync(httpContext, StatusCodes.Status400BadRequest, result);
         }
+        catch (Exception ex)
+        {
+            var correlationId = httpContext.TraceIdentifier;
+            _logger.LogError(ex, "Unhandled exception. CorrelationId: {CorrelationId}", correlationId);
+
+            var result = new Result();
+            result.Messages.Add(InternalErrorMessage);
+            await WriteJsonResponseAsync(
+                httpContext,
+                StatusCodes.Status500InternalServerError,
+                new { result.Messages, correlationId });
+        }
+    }
+
+    private async Task WriteJsonResponseAsync(HttpContext httpContext, int statusCode, object response)
+    {
+        httpContext.Response.Clear();
+        httpContext.Response.StatusCode = statusCode;
+        httpContext.Response.Headers.TryAdd("Content-Type", "application/json");
+
+        if (statusCode >= StatusCodes.Status500InternalServerError)
+            httpContext.Response.Headers.TryAdd(CorrelationIdHeader, httpContext.TraceIdentifier);
+
+        await httpContext.Response.WriteAsync(ToJson(response));
     }
 
     private string ToJson(Object obj)

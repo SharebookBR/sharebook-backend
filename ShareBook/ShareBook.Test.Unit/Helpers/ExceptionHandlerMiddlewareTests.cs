@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
 using ShareBook.Api.Middleware;
 using System;
+using System.IO;
 using System.Reflection;
 using System.Threading.Tasks;
 using Xunit;
@@ -24,7 +25,7 @@ public class ExceptionHandlerMiddlewareTests
     }
 
     [Fact]
-    public async Task UnhandledException_StillReturns500()
+    public async Task UnhandledException_ReturnsGenericMessageAndCorrelationId()
     {
         var middleware = new ExceptionHandlerMiddleware(
             _ => throw new InvalidOperationException("unexpected"),
@@ -35,6 +36,15 @@ public class ExceptionHandlerMiddlewareTests
         await middleware.Invoke(context);
 
         Assert.Equal(StatusCodes.Status500InternalServerError, context.Response.StatusCode);
+        Assert.True(context.Response.Headers.TryGetValue("X-Correlation-ID", out var correlationId));
+
+        context.Response.Body.Position = 0;
+        var response = await new StreamReader(context.Response.Body).ReadToEndAsync();
+
+        Assert.Contains("correlationId", response, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(correlationId.ToString(), response);
+        Assert.DoesNotContain("InvalidOperationException", response);
+        Assert.DoesNotContain("unexpected", response);
     }
 
     // BadHttpRequestException tem construtor internal/protected conforme a versao; usa reflection.

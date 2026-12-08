@@ -9,6 +9,23 @@ namespace ShareBook.Helper.Image;
 
 public static class ImageHelper
 {
+    public static bool IsValidImage(byte[] imageBytes)
+    {
+        try
+        {
+            using var image = SixLabors.ImageSharp.Image.Load(imageBytes);
+            return true;
+        }
+        catch (UnknownImageFormatException)
+        {
+            return false;
+        }
+        catch (InvalidImageContentException)
+        {
+            return false;
+        }
+    }
+
     public static string FormatImageName(string originalName, string slug)
     {
         var newFileName = originalName.Replace(Path.GetFileNameWithoutExtension(originalName), slug);

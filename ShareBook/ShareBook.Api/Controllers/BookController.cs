@@ -17,6 +17,7 @@ using ShareBook.Domain.DTOs;
 using ShareBook.Domain.Enums;
 using ShareBook.Domain.Exceptions;
 using ShareBook.Repository.Repository;
+using ShareBook.Helper.Image;
 using ShareBook.Service;
 using ShareBook.Service.Authorization;
 using ShareBook.Service.AwsSqs.Dto;
@@ -134,6 +135,9 @@ public class BookController(IBookService bookService,
                 return BadRequest(captchaResult);
         }
 
+        if (createBookVM.ImageBytes is null || !ImageHelper.IsValidImage(createBookVM.ImageBytes))
+            return InvalidImage();
+
         var book = _mapper.Map<Book>(createBookVM);
         var result = await _service.InsertAsync(book);
         if (!result.Success)
@@ -161,6 +165,9 @@ public class BookController(IBookService bookService,
     [RequestSizeLimit(52428800)]
     public async Task<IActionResult> UpdateAsync(Guid Id, [FromBody] UpdateBookVM updateBookVM)
     {
+        if (updateBookVM.ImageBytes is not null && !ImageHelper.IsValidImage(updateBookVM.ImageBytes))
+            return InvalidImage();
+
         updateBookVM.Id = Id;
         var book = _mapper.Map<Book>(updateBookVM);
         var result = await _service.UpdateAsync(book);
@@ -843,6 +850,13 @@ public class BookController(IBookService bookService,
             return userId;
 
         return null;
+    }
+
+    private BadRequestObjectResult InvalidImage()
+    {
+        var result = new Result();
+        result.Messages.Add("A imagem enviada é inválida ou está corrompida.");
+        return BadRequest(result);
     }
 
     private void LogRateLimitOutcome(Book book, string slug, EBookDownloadRateLimitResult rateLimitResult)
