@@ -83,7 +83,10 @@ public class AccountController(IUserService userService,
     {
         if (!ModelState.IsValid) return BadRequest(ModelState);
 
-        if (userId.Equals(null) || userId.Equals(Guid.Empty)) return BadRequest(ModelState);
+        if (userId == Guid.Empty) return BadRequest(ModelState);
+
+        if (_currentUserAccessor.RequireUserId() != userId)
+            throw new ShareBookException(ShareBookException.Error.Forbidden);
 
         var whoAccessHistory = _mapper.Map<IEnumerable<AccessHistory>, IEnumerable<AccessHistoryVM>>(
             await _historyRepository.GetWhoAccessedMyProfileAsync(userId));
