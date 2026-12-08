@@ -18,6 +18,7 @@ using ShareBook.Infra.CrossCutting.Identity.Interfaces;
 using ShareBook.Repository;
 using ShareBook.Service;
 using ShareBook.Service.Lgpd;
+using ShareBook.Service.Recaptcha;
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -34,7 +35,9 @@ public class AccountController(IUserService userService,
     IAccessHistoryRepository historyRepository,
     ILgpdService lgpdService,
     ICurrentUserAccessor currentUserAccessor,
-    IUnsubscribeRateLimiter unsubscribeRateLimiter) : ControllerBase
+    IUnsubscribeRateLimiter unsubscribeRateLimiter,
+    IRecaptchaService recaptchaService,
+    ILoginCaptchaChallenge loginCaptchaChallenge) : ControllerBase
 {
     private readonly IUserService _userService = userService;
     private readonly IApplicationSignInManager _signManager = signManager;
@@ -44,6 +47,8 @@ public class AccountController(IUserService userService,
     private readonly ILgpdService _lgpdService = lgpdService;
     private readonly ICurrentUserAccessor _currentUserAccessor = currentUserAccessor;
     private readonly IUnsubscribeRateLimiter _unsubscribeRateLimiter = unsubscribeRateLimiter;
+    private readonly IRecaptchaService _recaptchaService = recaptchaService;
+    private readonly ILoginCaptchaChallenge _loginCaptchaChallenge = loginCaptchaChallenge;
 
     #region GET
 
@@ -149,11 +154,19 @@ public class AccountController(IUserService userService,
         if (!IsValidClientVersion(client, clientVersion))
             throw new ShareBookException("Não é possível entrar porque seu aplicativo está desatualizado. Atualize o aplicativo na Google Play para continuar.");
 
+        if (_loginCaptchaChallenge.IsRequired(loginUserVM.Email))
+        {
+            var captchaResult = await _recaptchaService.ValidateAsync(loginUserVM.RecaptchaReactive ?? string.Empty);
+            if (!captchaResult.Success)
+                return BadRequest(captchaResult);
+        }
+
         var user = _mapper.Map<User>(loginUserVM);
         var result = await _userService.AuthenticationByEmailAndPasswordAsync(user);
 
         if (result.Success)
         {
+            _loginCaptchaChallenge.Clear(loginUserVM.Email);
             var response = new Result
             {
                 Value = _signManager.GenerateTokenAndSetIdentity(result.Value!, signingConfigurations, tokenConfigurations)
@@ -161,6 +174,9 @@ public class AccountController(IUserService userService,
 
             return Ok(response);
         }
+
+        if (_loginCaptchaChallenge.RegisterFailure(loginUserVM.Email))
+            result.Messages.Add("Resolva o reCAPTCHA antes da próxima tentativa.");
 
         return NotFound(result);
     }
@@ -171,6 +187,10 @@ public class AccountController(IUserService userService,
     [ProducesResponseType(404)]
     public async Task<IActionResult> ForgotMyPasswordAsync([FromBody] ForgotMyPasswordVM forgotMyPasswordVM)
     {
+        var captchaResult = await _recaptchaService.ValidateAsync(forgotMyPasswordVM.RecaptchaReactive);
+        if (!captchaResult.Success)
+            return BadRequest(captchaResult);
+
         var result = await _userService.GenerateHashCodePasswordAndSendEmailToUserAsync(forgotMyPasswordVM.Email);
 
         if (result.Success)

@@ -22,6 +22,7 @@ using ShareBook.Service.Authorization;
 using ShareBook.Service.AwsSqs.Dto;
 using ShareBook.Service.BookDownloadEvents;
 using ShareBook.Service.EBook;
+using ShareBook.Service.Recaptcha;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -44,7 +45,8 @@ public class BookController(IBookService bookService,
                       IEBookDownloadRateLimiter ebookDownloadRateLimiter,
                       ILogger<BookController> logger,
                       ICurrentUserAccessor currentUserAccessor,
-                      IConfiguration configuration) : ControllerBase
+                      IConfiguration configuration,
+                      IRecaptchaService recaptchaService) : ControllerBase
 {
     private readonly IBookUserService _bookUserService = bookUserService;
     private readonly IBookService _service = bookService;
@@ -56,6 +58,7 @@ public class BookController(IBookService bookService,
     private readonly ILogger<BookController> _logger = logger;
     private readonly ICurrentUserAccessor _currentUserAccessor = currentUserAccessor;
     private readonly IConfiguration _configuration = configuration;
+    private readonly IRecaptchaService _recaptchaService = recaptchaService;
     private Expression<Func<Book, object>> _defaultOrder = x => x.Id;
     private readonly IMapper _mapper = mapper;
 
@@ -120,6 +123,17 @@ public class BookController(IBookService bookService,
     [RequestSizeLimit(52428800)]
     public async Task<IActionResult> CreateAsync([FromBody] CreateBookVM createBookVM)
     {
+        var user = await GetUserAsync();
+        if (user is null)
+            return Unauthorized();
+
+        if (!_IsAdmin(user) && await _service.IsFirstBookForUserAsync(user.Id))
+        {
+            var captchaResult = await _recaptchaService.ValidateAsync(createBookVM.RecaptchaReactive ?? string.Empty);
+            if (!captchaResult.Success)
+                return BadRequest(captchaResult);
+        }
+
         var book = _mapper.Map<Book>(createBookVM);
         var result = await _service.InsertAsync(book);
         if (!result.Success)
@@ -127,6 +141,18 @@ public class BookController(IBookService bookService,
             return BadRequest(result);
         }
         return Ok(new Result { SuccessMessage = "Livro cadastrado com sucesso! Aguarde aprovação." });
+    }
+
+    [HttpGet("RequiresCaptchaForCreation")]
+    [Authorize("Bearer")]
+    public async Task<IActionResult> RequiresCaptchaForCreationAsync()
+    {
+        var user = await GetUserAsync();
+        if (user is null)
+            return Unauthorized();
+
+        var required = !_IsAdmin(user) && await _service.IsFirstBookForUserAsync(user.Id);
+        return Ok(new { required });
     }
 
     [HttpPut("{id}")]
@@ -670,9 +696,14 @@ public class BookController(IBookService bookService,
 
     [HttpPost("ReportCopyright/{slug}")]
     [AllowAnonymous]
+    [EnableRateLimiting(ApiRateLimitPolicies.ReportCopyright)]
     [ProducesResponseType(typeof(Result), 200)]
-    public async Task<IActionResult> ReportCopyrightAsync(string slug)
+    public async Task<IActionResult> ReportCopyrightAsync(string slug, [FromBody] ReportCopyrightVM request)
     {
+        var captchaResult = await _recaptchaService.ValidateAsync(request.RecaptchaReactive ?? string.Empty);
+        if (!captchaResult.Success)
+            return BadRequest(captchaResult);
+
         await _service.ReportCopyrightAsync(slug);
         return Ok(new Result("Report enviado. Obrigado pela colaboração."));
     }

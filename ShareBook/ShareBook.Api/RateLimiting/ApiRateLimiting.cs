@@ -16,6 +16,7 @@ public static class ApiRateLimitPolicies
     public const string Login = "api-login";
     public const string ForgotPassword = "api-forgot-password";
     public const string ContactUs = "api-contact-us";
+    public const string ReportCopyright = "api-report-copyright";
     public const string BookCreate = "api-book-create";
     public const string BookCancel = "api-book-cancel";
 }
@@ -53,6 +54,7 @@ public static class ApiRateLimiting
             AddPolicy(o, ApiRateLimitPolicies.Login, opts.Enabled, opts.Login, byUser: false);
             AddPolicy(o, ApiRateLimitPolicies.ForgotPassword, opts.Enabled, opts.ForgotPassword, byUser: false);
             AddPolicy(o, ApiRateLimitPolicies.ContactUs, opts.Enabled, opts.ContactUs, byUser: false);
+            AddPolicy(o, ApiRateLimitPolicies.ReportCopyright, opts.Enabled, opts.ReportCopyright, byUser: false);
             AddPolicy(o, ApiRateLimitPolicies.BookCreate, opts.Enabled, opts.BookCreate, byUser: true);
             AddPolicy(o, ApiRateLimitPolicies.BookCancel, opts.Enabled, opts.BookCancel, byUser: true);
         });

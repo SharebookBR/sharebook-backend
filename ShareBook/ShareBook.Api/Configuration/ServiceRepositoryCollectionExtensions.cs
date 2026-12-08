@@ -55,6 +55,7 @@ public static class ServiceRepositoryCollectionExtensions
         services.AddScoped<IMeetupService, MeetupService>();
         services.AddScoped<IDownloadLogsService, DownloadLogsService>();
         services.AddHttpClient<IRecaptchaService, RecaptchaService>(c => c.Timeout = TimeSpan.FromSeconds(5));
+        services.AddSingleton<ILoginCaptchaChallenge, LoginCaptchaChallenge>();
         services.AddScoped<IImporterDashboardService, ImporterDashboardService>();
         services.AddHttpClient<ISearchConsoleApiClient, SearchConsoleApiClient>();
         services.AddSingleton<ISearchConsoleService, SearchConsoleService>();

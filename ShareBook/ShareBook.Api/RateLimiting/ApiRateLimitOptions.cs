@@ -21,6 +21,7 @@ public sealed class ApiRateLimitOptions
     public RateLimitRule Login { get; set; } = new() { PermitLimit = 20, WindowMinutes = 15 };
     public RateLimitRule ForgotPassword { get; set; } = new() { PermitLimit = 5, WindowMinutes = 60 };
     public RateLimitRule ContactUs { get; set; } = new() { PermitLimit = 3, WindowMinutes = 60 };
+    public RateLimitRule ReportCopyright { get; set; } = new() { PermitLimit = 3, WindowMinutes = 60 };
 
     // Por usuário autenticado (cai para IP se não houver usuário).
     public RateLimitRule BookCreate { get; set; } = new() { PermitLimit = 10, WindowMinutes = 1440 };

@@ -9,4 +9,6 @@ public class LoginUserVM
 
     [Required]
     public required string Password { get; set; }
+
+    public string? RecaptchaReactive { get; set; }
 }

@@ -51,6 +51,9 @@ public partial class BookService(IBookRepository bookRepository,
 
     private readonly NewBookQueue _newBookQueue = newBookQueue;
 
+    public async Task<bool> IsFirstBookForUserAsync(Guid userId) =>
+        !await _repository.AnyAsync(book => book.UserId == userId);
+
     private async Task<Book> PersistBookUpdateAsync(Book entity)
     {
         _context.Update(entity);

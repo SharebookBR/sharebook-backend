@@ -25,4 +25,6 @@ public class CreateBookVM : BaseViewModel
 
     // Obrigatório apenas para e-books (validado em EBookService.Validate).
     public byte[]? PdfBytes { get; set; }
+
+    public string? RecaptchaReactive { get; set; }
 }

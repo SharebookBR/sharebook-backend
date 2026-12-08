@@ -9,6 +9,7 @@ namespace ShareBook.Test.Integration.Tests.InfrastructureTests;
 public class ApiRateLimitingTests
 {
     private const string ContactUsUrl = "/api/ContactUs/SendMessage";
+    private const string ReportCopyrightUrl = "/api/Book/ReportCopyright/any-slug";
 
     [Fact]
     public async Task ContactUs_BlocksWithTooManyRequests_AfterLimit()
@@ -53,6 +54,28 @@ public class ApiRateLimitingTests
         }
 
         var blocked = await client.PostAsJsonAsync("/api/Account/Login", new { });
+
+        blocked.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+    }
+
+    [Fact]
+    public async Task ReportCopyright_BlocksWithTooManyRequests_AfterLimit()
+    {
+        using var factory = new ShareBookWebAppFactory().WithWebHostBuilder(b =>
+            b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ApiRateLimit:ReportCopyright:PermitLimit"] = "2",
+                ["ApiRateLimit:ReportCopyright:WindowMinutes"] = "60"
+            })));
+        using var client = factory.CreateClient();
+
+        for (var i = 0; i < 2; i++)
+        {
+            var allowed = await client.PostAsJsonAsync(ReportCopyrightUrl, new { });
+            allowed.StatusCode.Should().NotBe(HttpStatusCode.TooManyRequests);
+        }
+
+        var blocked = await client.PostAsJsonAsync(ReportCopyrightUrl, new { });
 
         blocked.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
     }
