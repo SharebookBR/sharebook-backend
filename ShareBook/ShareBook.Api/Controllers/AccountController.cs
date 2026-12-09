@@ -316,14 +316,21 @@ public class AccountController(IUserService userService,
     [EnableRateLimiting(ApiRateLimitPolicies.ConfirmEmailCode)]
     [ProducesResponseType(typeof(Result), 200)]
     [ProducesResponseType(typeof(Result), 400)]
-    public async Task<IActionResult> ConfirmEmailAsync([FromBody] ConfirmEmailVM model)
+    public async Task<IActionResult> ConfirmEmailAsync(
+        [FromBody] ConfirmEmailVM model,
+        [FromServices] SigningConfigurations signingConfigurations,
+        [FromServices] TokenConfigurations tokenConfigurations)
     {
         var rateLimitResult = _emailConfirmationCodeRateLimiter.TryAcquire(model.Email);
         if (!rateLimitResult.IsAllowed)
             return BadRequest(new Result("O código é inválido ou expirou. Envie um novo código e tente novamente."));
 
         var result = await _userService.ConfirmEmailCodeAsync(model.Email, model.Code);
-        return result.Success ? Ok(result) : BadRequest(result);
+        if (!result.Success || result.Value is not User user)
+            return BadRequest(result);
+
+        result.Value = _signManager.GenerateTokenAndSetIdentity(user, signingConfigurations, tokenConfigurations);
+        return Ok(result);
     }
 
     #endregion PUT

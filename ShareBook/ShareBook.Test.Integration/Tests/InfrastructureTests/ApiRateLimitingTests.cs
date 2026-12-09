@@ -85,6 +85,9 @@ public class ApiRateLimitingTests
         });
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var responseBody = await response.Content.ReadAsStringAsync();
+        responseBody.Should().Contain("\"authenticated\":true");
+        responseBody.Should().Contain("\"accessToken\":");
         using var scope = factory.Services.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         var user = await context.Users.SingleAsync(x => x.Id == confirmation.UserId);

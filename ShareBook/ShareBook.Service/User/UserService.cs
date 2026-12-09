@@ -284,7 +284,8 @@ public class UserService(IUserRepository userRepository, IBookRepository bookRep
 
         user.ConfirmEmail();
         await _repository.UpdateAsync(user);
-        result.SuccessMessage = "E-mail confirmado. Entre na sua conta para continuar.";
+        result.Value = user;
+        result.SuccessMessage = "E-mail confirmado. Vamos te levar para a vitrine.";
         return result;
     }
 
