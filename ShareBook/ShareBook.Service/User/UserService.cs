@@ -116,6 +116,10 @@ public class UserService(IUserRepository userRepository, IBookRepository bookRep
         // Email já validado (result.Success) neste ponto, então é seguro assumir não-nulo.
         user.Email = user.Email.Trim().ToLowerInvariant();
 
+        // Contas anteriores à confirmação obrigatória foram preservadas como confirmadas.
+        // Toda conta criada daqui em diante precisa comprovar acesso ao endereço antes do login.
+        user.EmailConfirmed = false;
+
         if (await _repository.AnyAsync(x => x.Email == user.Email))
             throw new ShareBookException(ShareBookException.Error.Conflict, DuplicateEmailMessage);
 

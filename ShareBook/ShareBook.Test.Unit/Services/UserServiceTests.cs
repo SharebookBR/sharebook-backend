@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using ShareBook.Domain;
 using ShareBook.Domain.Common;
+using ShareBook.Domain.DTOs;
 using ShareBook.Domain.Enums;
 using ShareBook.Domain.Validators;
 using ShareBook.Infra.CrossCutting.Identity.Interfaces;
@@ -152,6 +153,56 @@ public class UserServiceTests
         });
         Assert.NotNull(result);
         Assert.False(result.Success);
+    }
+
+    [Fact]
+    public async Task RegisterNewUser_CreatesAnUnconfirmedAccount()
+    {
+        await using var context = CreateContext();
+        var mappedUser = new User
+        {
+            Name = "Pessoa nova",
+            Email = "PESSOA.NOVA@EXAMPLE.COM",
+            Password = "senha-segura",
+            Phone = "11999999999",
+            Address = new Address
+            {
+                Street = "Rua das Flores",
+                Number = "10",
+                Neighborhood = "Centro",
+                PostalCode = "01000-000",
+                City = "São Paulo",
+                State = "SP",
+                Country = "Brasil"
+            }
+        };
+
+        mapperMock
+            .Setup(mapper => mapper.Map<User>(It.IsAny<RegisterUserDTO>()))
+            .Returns(mappedUser);
+        recaptchaServiceMock
+            .Setup(service => service.ValidateAsync(It.IsAny<string>()))
+            .ReturnsAsync(new Result());
+        onboardingJourneyServiceMock
+            .Setup(service => service.EnrollAsync(It.IsAny<User>()))
+            .Returns(Task.CompletedTask);
+
+        var result = await CreateService(context).InsertAsync(new RegisterUserDTO
+        {
+            Name = mappedUser.Name,
+            Email = mappedUser.Email,
+            Password = mappedUser.Password,
+            Age = 30,
+            RecaptchaReactive = new string('a', 101)
+        });
+
+        Assert.True(result.Success);
+        Assert.NotNull(result.Value);
+        Assert.False(result.Value!.EmailConfirmed);
+
+        var persistedUser = await context.Users.SingleAsync();
+        Assert.False(persistedUser.EmailConfirmed);
+        Assert.Equal("pessoa.nova@example.com", persistedUser.Email);
     }
     #endregion
 
