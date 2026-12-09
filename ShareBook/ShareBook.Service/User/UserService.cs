@@ -298,7 +298,7 @@ public class UserService(IUserRepository userRepository, IBookRepository bookRep
         if (user == null || user.EmailConfirmed)
             return result;
 
-        var code = user.GenerateEmailConfirmationCode(_timeProvider.GetUtcNow().UtcDateTime.AddMinutes(10));
+        var code = user.GenerateEmailConfirmationCode(_timeProvider.GetUtcNow().UtcDateTime.AddMinutes(30));
         await _repository.UpdateAsync(user);
         await _userEmailService.SendEmailConfirmationCodeAsync(user, code);
         return result;

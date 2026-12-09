@@ -258,7 +258,7 @@ public class ApiRateLimitingTests
             PasswordSalt = "not-used",
             LastLogin = DateTime.UtcNow.AddMinutes(-1)
         };
-        var code = user.GenerateEmailConfirmationCode(DateTime.UtcNow.AddMinutes(10));
+        var code = user.GenerateEmailConfirmationCode(DateTime.UtcNow.AddMinutes(30));
         context.Users.Add(user);
         await context.SaveChangesAsync();
         return (user.Id, code);

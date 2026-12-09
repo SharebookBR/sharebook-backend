@@ -71,9 +71,9 @@ public class UserServiceTests
             .UseInMemoryDatabase(databaseName ?? Guid.NewGuid().ToString())
             .Options);
 
-    private UserService CreateService(ApplicationDbContext context)
+    private UserService CreateService(ApplicationDbContext context, TimeProvider? timeProvider = null)
         => new UserService(userRepositoryMock.Object, bookRepositoryMock.Object, context, unitOfWorkMock.Object,
-            new UserValidator(), mapperMock.Object, userEmailServiceMock.Object, recaptchaServiceMock.Object, configMock.Object, TimeProvider.System, currentUserAccessorMock.Object, onboardingJourneyServiceMock.Object);
+            new UserValidator(), mapperMock.Object, userEmailServiceMock.Object, recaptchaServiceMock.Object, configMock.Object, timeProvider ?? TimeProvider.System, currentUserAccessorMock.Object, onboardingJourneyServiceMock.Object);
 
     #region Category affinity
 
@@ -135,6 +135,11 @@ public class UserServiceTests
         Type = type,
         Status = BookStatus.Available
     };
+
+    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
 
     #endregion
 
@@ -224,6 +229,24 @@ public class UserServiceTests
         Assert.Contains(result.Messages, message => message.Contains("aceite os Termos de Uso"));
         Assert.Empty(context.Users);
         mapperMock.Verify(mapper => mapper.Map<User>(It.IsAny<RegisterUserDTO>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SendEmailConfirmationCode_ExpiresAfterThirtyMinutes()
+    {
+        await using var context = CreateContext();
+        var now = new DateTimeOffset(2026, 12, 9, 23, 0, 0, TimeSpan.Zero);
+        var user = NewEmailUser("pessoa@example.com");
+        user.EmailConfirmed = false;
+        context.Users.Add(user);
+        await context.SaveChangesAsync();
+
+        var result = await CreateService(context, new FixedTimeProvider(now))
+            .SendEmailConfirmationCodeAsync(user.Email);
+
+        Assert.True(result.Success);
+        Assert.Equal(now.UtcDateTime.AddMinutes(30), user.EmailConfirmationExpiresAt);
+        userEmailServiceMock.Verify(service => service.SendEmailConfirmationCodeAsync(user, It.IsAny<string>()), Times.Once);
     }
     #endregion
 

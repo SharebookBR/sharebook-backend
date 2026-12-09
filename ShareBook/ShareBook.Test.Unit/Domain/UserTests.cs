@@ -85,13 +85,13 @@ public class UserTests
         var now = DateTime.UtcNow;
         var user = new User();
 
-        var code = user.GenerateEmailConfirmationCode(now.AddMinutes(10));
+        var code = user.GenerateEmailConfirmationCode(now.AddMinutes(30));
 
         Assert.False(user.EmailConfirmed);
         Assert.NotEqual(code, user.EmailConfirmationToken);
         Assert.True(user.EmailConfirmationCodeIsValid(code, now));
         Assert.False(user.EmailConfirmationCodeIsValid("000000", now));
-        Assert.False(user.EmailConfirmationCodeIsValid(code, now.AddMinutes(10)));
+        Assert.False(user.EmailConfirmationCodeIsValid(code, now.AddMinutes(30)));
 
         user.ConfirmEmail();
 
