@@ -9,6 +9,7 @@ public interface IEmailService
     Task SendToAdminsAsync(string messageText, string subject);
     Task SendAsync(string emailRecipient, string nameRecipient, string messageText, string subject);
     Task SendAsync(string emailRecipient, string nameRecipient, string messageText, string subject, bool copyAdmins, bool highPriority);
+    Task SendImmediatelyAsync(string emailRecipient, string nameRecipient, string messageText, string subject);
     Task SendSmtpAsync(string emailRecipient, string nameRecipient, string messageText, string subject, bool copyAdmins);
     Task TestAsync(string email, string name);
 

@@ -91,6 +91,46 @@ public class EmailService : IEmailService
             return;
         }
 
+        await EnqueueAsync(emailRecipient, nameRecipient, messageText, subject, copyAdmins, highPriority);
+    }
+
+    public async Task SendImmediatelyAsync(string emailRecipient, string nameRecipient, string messageText, string subject)
+    {
+        var emailEnabled = bool.Parse(_configuration["EmailSettings:IsActive"] ?? "false");
+        if (!emailEnabled)
+        {
+            _logger.LogInformation("Email desabilitado. Não enviando confirmação imediata.");
+            return;
+        }
+
+        if (!EmailAddressValidator.IsValid(emailRecipient))
+        {
+            _logger.LogWarning("Email inválido. Não vou enviar confirmação imediata.");
+            return;
+        }
+
+        if (await IsBounceAsync(emailRecipient))
+        {
+            _logger.LogInformation("Destinatário em bounce. Não vou enviar confirmação imediata.");
+            return;
+        }
+
+        try
+        {
+            // Confirmação não pode prender a resposta do cadastro por minutos: tenta uma vez,
+            // com teto curto; qualquer falha cai na fila prioritária já existente.
+            await SendSmtpAsync(emailRecipient, nameRecipient, messageText, subject, copyAdmins: false,
+                timeout: TimeSpan.FromSeconds(10), maxRetryAttempts: 0);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Envio imediato da confirmação falhou; colocando na fila prioritária.");
+            await EnqueueAsync(emailRecipient, nameRecipient, messageText, subject, copyAdmins: false, highPriority: true);
+        }
+    }
+
+    private async Task EnqueueAsync(string emailRecipient, string nameRecipient, string messageText, string subject, bool copyAdmins, bool highPriority)
+    {
         var queueMessage = new MailSenderbody
         {
             CopyAdmins = copyAdmins,
@@ -110,10 +150,14 @@ public class EmailService : IEmailService
             await _mailSenderHighPriorityQueue.SendMessageAsync(queueMessage);
         else
             await _mailSenderLowPriorityQueue.SendMessageAsync(queueMessage);
-
     }
 
-    public async Task SendSmtpAsync(string emailRecipient, string nameRecipient, string messageText, string subject, bool copyAdmins)
+    public Task SendSmtpAsync(string emailRecipient, string nameRecipient, string messageText, string subject, bool copyAdmins)
+        => SendSmtpAsync(emailRecipient, nameRecipient, messageText, subject, copyAdmins,
+            timeout: TimeSpan.FromSeconds(30), maxRetryAttempts: 2);
+
+    private async Task SendSmtpAsync(string emailRecipient, string nameRecipient, string messageText, string subject, bool copyAdmins,
+        TimeSpan timeout, int maxRetryAttempts)
     {
         if (!EmailAddressValidator.IsValid(emailRecipient))
         {
@@ -126,7 +170,7 @@ public class EmailService : IEmailService
         var retryPipeline = new ResiliencePipelineBuilder()
             .AddRetry(new RetryStrategyOptions
             {
-                MaxRetryAttempts = 2,
+                MaxRetryAttempts = maxRetryAttempts,
                 Delay = TimeSpan.FromSeconds(2),
                 BackoffType = DelayBackoffType.Exponential,
                 ShouldHandle = new PredicateBuilder().Handle<Exception>(ex =>
@@ -146,7 +190,7 @@ public class EmailService : IEmailService
             await retryPipeline.ExecuteAsync(async ct =>
             {
                 using var client = new SmtpClient();
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                using var cts = new CancellationTokenSource(timeout);
 
                 if (_settings.EffectiveSmtpUseSSL)
                     client.ServerCertificateValidationCallback = (s, c, h, e) => true;

@@ -33,6 +33,8 @@ public class RegisterUserDTO
 
     public bool AllowSendingEmail { get; set; } = true;
 
+    public bool AcceptTermOfUse { get; set; }
+
     public int Age { get; set; }
 
     public string? ParentEmail { get; set; }

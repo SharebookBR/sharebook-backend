@@ -102,6 +102,13 @@ public class UserService(IUserRepository userRepository, IBookRepository bookRep
 
     public async Task<Result<User>> InsertAsync(RegisterUserDTO userDto)
     {
+        if (!userDto.AcceptTermOfUse)
+        {
+            var termsResult = new Result<User>(new FluentValidation.Results.ValidationResult());
+            termsResult.Messages.Add("Para criar sua conta, aceite os Termos de Uso.");
+            return termsResult;
+        }
+
         User user = _mapper.Map<User>(userDto);
         Result resultRecaptcha = await _recaptchaService.ValidateAsync(userDto.RecaptchaReactive ?? string.Empty);
 

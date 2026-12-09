@@ -193,6 +193,7 @@ public class UserServiceTests
             Email = mappedUser.Email,
             Password = mappedUser.Password,
             Age = 30,
+            AcceptTermOfUse = true,
             RecaptchaReactive = new string('a', 101)
         });
 
@@ -203,6 +204,26 @@ public class UserServiceTests
         var persistedUser = await context.Users.SingleAsync();
         Assert.False(persistedUser.EmailConfirmed);
         Assert.Equal("pessoa.nova@example.com", persistedUser.Email);
+    }
+
+    [Fact]
+    public async Task RegisterWithoutAcceptingTerms_IsRejectedBeforeCreatingTheAccount()
+    {
+        await using var context = CreateContext();
+
+        var result = await CreateService(context).InsertAsync(new RegisterUserDTO
+        {
+            Name = "Pessoa nova",
+            Email = "pessoa@example.com",
+            Password = "senha-segura",
+            Age = 30,
+            AcceptTermOfUse = false,
+        });
+
+        Assert.False(result.Success);
+        Assert.Contains(result.Messages, message => message.Contains("aceite os Termos de Uso"));
+        Assert.Empty(context.Users);
+        mapperMock.Verify(mapper => mapper.Map<User>(It.IsAny<RegisterUserDTO>()), Times.Never);
     }
     #endregion
 

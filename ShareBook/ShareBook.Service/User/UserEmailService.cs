@@ -35,7 +35,7 @@ public class UserEmailService(IEmailService emailService, IEmailTemplate emailTe
         };
         var html = await _emailTemplate.GenerateHtmlFromTemplateAsync("EmailConfirmationTemplate", vm);
 
-        await _emailService.SendAsync(user.Email, user.Name, html, "Confirme seu e-mail no Sharebook");
+        await _emailService.SendImmediatelyAsync(user.Email, user.Name, html, $"Seu código Sharebook: {code}");
     }
 
     public async Task SendEmailRequestParentAprovalAsync(RegisterUserDTO userDto, User user)

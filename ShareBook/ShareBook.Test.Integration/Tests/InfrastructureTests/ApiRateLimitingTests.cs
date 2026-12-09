@@ -124,6 +124,21 @@ public class ApiRateLimitingTests
     }
 
     [Fact]
+    public async Task Register_RejectsRequestsWithoutTermsAcceptance()
+    {
+        using var factory = new ShareBookWebAppFactory();
+        using var client = factory.CreateClient();
+
+        var response = await client.PostAsJsonAsync("/api/Account/Register", new
+        {
+            acceptTermOfUse = false
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("aceite os Termos de Uso");
+    }
+
+    [Fact]
     public async Task ContactUs_BlocksWithTooManyRequests_AfterLimit()
     {
         using var factory = new ShareBookWebAppFactory().WithWebHostBuilder(b =>
