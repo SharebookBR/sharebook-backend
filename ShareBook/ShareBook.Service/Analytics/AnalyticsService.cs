@@ -195,8 +195,12 @@ public class AnalyticsService(
         var topDownloadsPerWeek = await MeasureAsync("ga4.top_books_by_downloads_per_week", () => FetchTopBooksWeeklyAsync(client, property, dateRange, byDownload: true));
         var eventSummary = await MeasureAsync("ga4.event_summary", () => FetchEventSummaryAsync(client, property, dateRange));
         var eventSummaryPerWeek = await MeasureAsync("ga4.event_summary_per_week", () => FetchEventSummaryWeeklyAsync(client, property, dateRange));
-        var physicalShelfBooks = await MeasureAsync("ga4.physical_shelf_books", () => FetchPhysicalShelfBooksAsync(client, property, dateRange));
-        var physicalShelfBooksPerWeek = await MeasureAsync("ga4.physical_shelf_books_per_week", () => FetchPhysicalShelfBooksWeeklyAsync(client, property, dateRange));
+        var homeShelfBooks = await MeasureAsync("ga4.home_shelf_books", () => FetchHomeShelfBooksAsync(client, property, dateRange));
+        var homeShelfBooksPerWeek = await MeasureAsync("ga4.home_shelf_books_per_week", () => FetchHomeShelfBooksWeeklyAsync(client, property, dateRange));
+        var physicalShelfBooks = homeShelfBooks.GetValueOrDefault("physical", []);
+        var physicalShelfBooksPerWeek = homeShelfBooksPerWeek.ToDictionary(
+            pair => pair.Key,
+            pair => pair.Value.GetValueOrDefault("physical", []));
         var prelaunchInterestFunnel = await MeasureAsync("ga4.prelaunch_interest_funnel", () => FetchPrelaunchInterestFunnelAsync(client, property));
         var searchAnalytics = await MeasureAsync("ga4.search_analytics", () => FetchSearchAnalyticsAsync(client, property));
 
@@ -217,6 +221,8 @@ public class AnalyticsService(
             EventSummaryPerWeek = eventSummaryPerWeek,
             PhysicalShelfBooks = physicalShelfBooks,
             PhysicalShelfBooksPerWeek = physicalShelfBooksPerWeek,
+            HomeShelfBooks = homeShelfBooks,
+            HomeShelfBooksPerWeek = homeShelfBooksPerWeek,
             PrelaunchInterestFunnel = prelaunchInterestFunnel,
             SearchAnalytics = searchAnalytics,
             SearchConsole = await searchConsoleTask
@@ -661,13 +667,28 @@ public class AnalyticsService(
         "vakinha_banner_view", "vakinha_cta_click"
     ];
 
-    private static readonly List<string> PhysicalShelfEvents =
-    [
-        "physical_shelf_book_impression",
-        "physical_shelf_book_click"
-    ];
+    private static readonly IReadOnlyDictionary<string, string> HomeShelfEventToShelf =
+        new Dictionary<string, string>
+        {
+            ["physical_shelf_book_impression"] = "physical",
+            ["physical_shelf_book_click"] = "physical",
+            ["hunger_games_shelf_book_impression"] = "hunger_games",
+            ["hunger_games_shelf_book_click"] = "hunger_games",
+            ["witches_shelf_book_impression"] = "witches",
+            ["witches_shelf_book_click"] = "witches",
+            ["dangerous_love_shelf_book_impression"] = "dangerous_love",
+            ["dangerous_love_shelf_book_click"] = "dangerous_love",
+            ["top_downloads_30d_shelf_book_impression"] = "top_downloads_30d",
+            ["top_downloads_30d_shelf_book_click"] = "top_downloads_30d",
+            ["new_digital_shelf_book_impression"] = "new_digital",
+            ["new_digital_shelf_book_click"] = "new_digital",
+            ["weekly_surprise_shelf_book_impression"] = "weekly_surprise",
+            ["weekly_surprise_shelf_book_click"] = "weekly_surprise"
+        };
 
-    private async Task<List<PhysicalShelfBookMetric>> FetchPhysicalShelfBooksAsync(
+    private static readonly List<string> HomeShelfEvents = [.. HomeShelfEventToShelf.Keys];
+
+    private async Task<Dictionary<string, List<PhysicalShelfBookMetric>>> FetchHomeShelfBooksAsync(
         BetaAnalyticsDataClient client, string property, DateRange dateRange)
     {
         var response = await client.RunReportAsync(new RunReportRequest
@@ -681,14 +702,14 @@ public class AnalyticsService(
                 new Dimension { Name = "customEvent:book_title" }
             },
             Metrics = { new Metric { Name = "eventCount" } },
-            DimensionFilter = PhysicalShelfEventsFilter(),
-            Limit = 500
+            DimensionFilter = HomeShelfEventsFilter(),
+            Limit = 1500
         });
 
-        return BuildPhysicalShelfBookMetrics(response.Rows, eventNameIndex: 0, slugIndex: 1, titleIndex: 2);
+        return BuildHomeShelfBookMetrics(response.Rows, eventNameIndex: 0, slugIndex: 1, titleIndex: 2);
     }
 
-    private async Task<Dictionary<string, List<PhysicalShelfBookMetric>>> FetchPhysicalShelfBooksWeeklyAsync(
+    private async Task<Dictionary<string, Dictionary<string, List<PhysicalShelfBookMetric>>>> FetchHomeShelfBooksWeeklyAsync(
         BetaAnalyticsDataClient client, string property, DateRange dateRange)
     {
         var response = await client.RunReportAsync(new RunReportRequest
@@ -704,39 +725,49 @@ public class AnalyticsService(
                 new Dimension { Name = "customEvent:book_title" }
             },
             Metrics = { new Metric { Name = "eventCount" } },
-            DimensionFilter = PhysicalShelfEventsFilter(),
-            Limit = 500
+            DimensionFilter = HomeShelfEventsFilter(),
+            Limit = 1500
         });
 
         return response.Rows
             .GroupBy(row => $"{row.DimensionValues[0].Value}-W{row.DimensionValues[1].Value.PadLeft(2, '0')}")
             .ToDictionary(
                 group => group.Key,
-                group => BuildPhysicalShelfBookMetrics(group, eventNameIndex: 2, slugIndex: 3, titleIndex: 4));
+                group => BuildHomeShelfBookMetrics(group, eventNameIndex: 2, slugIndex: 3, titleIndex: 4));
     }
 
-    private static FilterExpression PhysicalShelfEventsFilter() => new()
+    private static FilterExpression HomeShelfEventsFilter() => new()
     {
         Filter = new Filter
         {
             FieldName = "eventName",
-            InListFilter = new Filter.Types.InListFilter { Values = { PhysicalShelfEvents } }
+            InListFilter = new Filter.Types.InListFilter { Values = { HomeShelfEvents } }
         }
     };
 
-    private static List<PhysicalShelfBookMetric> BuildPhysicalShelfBookMetrics(
+    private static Dictionary<string, List<PhysicalShelfBookMetric>> BuildHomeShelfBookMetrics(
         IEnumerable<Row> rows,
         int eventNameIndex,
         int slugIndex,
         int titleIndex)
     {
-        var metricsBySlug = new Dictionary<string, PhysicalShelfBookMetric>();
+        var metricsByShelfAndSlug = new Dictionary<string, Dictionary<string, PhysicalShelfBookMetric>>();
 
         foreach (var row in rows)
         {
+            var eventName = row.DimensionValues[eventNameIndex].Value;
+            if (!HomeShelfEventToShelf.TryGetValue(eventName, out var shelfId))
+                continue;
+
             var slug = row.DimensionValues[slugIndex].Value;
             if (string.IsNullOrWhiteSpace(slug) || slug == "(not set)")
                 continue;
+
+            if (!metricsByShelfAndSlug.TryGetValue(shelfId, out var metricsBySlug))
+            {
+                metricsBySlug = new Dictionary<string, PhysicalShelfBookMetric>();
+                metricsByShelfAndSlug[shelfId] = metricsBySlug;
+            }
 
             if (!metricsBySlug.TryGetValue(slug, out var metric))
             {
@@ -749,22 +780,23 @@ public class AnalyticsService(
                 metric.Title = title;
 
             var eventCount = int.Parse(row.MetricValues[0].Value);
-            switch (row.DimensionValues[eventNameIndex].Value)
+            if (eventName.EndsWith("_impression", StringComparison.Ordinal))
             {
-                case "physical_shelf_book_impression":
-                    metric.Impressions += eventCount;
-                    break;
-                case "physical_shelf_book_click":
-                    metric.Clicks += eventCount;
-                    break;
+                metric.Impressions += eventCount;
+            }
+            else if (eventName.EndsWith("_click", StringComparison.Ordinal))
+            {
+                metric.Clicks += eventCount;
             }
         }
 
-        return metricsBySlug.Values
-            .OrderByDescending(metric => metric.Impressions)
-            .ThenByDescending(metric => metric.Clicks)
-            .ThenBy(metric => metric.Title)
-            .ToList();
+        return metricsByShelfAndSlug.ToDictionary(
+            pair => pair.Key,
+            pair => pair.Value.Values
+                .OrderByDescending(metric => metric.Impressions)
+                .ThenByDescending(metric => metric.Clicks)
+                .ThenBy(metric => metric.Title)
+                .ToList());
     }
 
     private async Task<List<EventMetric>> FetchEventSummaryAsync(

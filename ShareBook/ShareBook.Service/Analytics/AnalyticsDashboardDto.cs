@@ -19,6 +19,8 @@ public class AnalyticsDashboardDto
     public Dictionary<string, List<EventMetric>> EventSummaryPerWeek { get; set; } = new();
     public List<PhysicalShelfBookMetric> PhysicalShelfBooks { get; set; } = [];
     public Dictionary<string, List<PhysicalShelfBookMetric>> PhysicalShelfBooksPerWeek { get; set; } = new();
+    public Dictionary<string, List<PhysicalShelfBookMetric>> HomeShelfBooks { get; set; } = new();
+    public Dictionary<string, Dictionary<string, List<PhysicalShelfBookMetric>>> HomeShelfBooksPerWeek { get; set; } = new();
     public PrelaunchInterestFunnel PrelaunchInterestFunnel { get; set; } = new();
     public SearchAnalytics SearchAnalytics { get; set; } = new();
     public SearchConsoleAnalytics SearchConsole { get; set; } = new();

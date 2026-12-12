@@ -23,6 +23,13 @@ public class HomeController(IHomeService homeService) : ControllerBase
         return Ok(result);
     }
 
+    [HttpGet("weekly-surprise-category")]
+    public async Task<IActionResult> GetWeeklySurpriseCategoryAsync()
+    {
+        var result = await _homeService.GetWeeklySurpriseCategoryAsync();
+        return Ok(result);
+    }
+
     [HttpGet("top-downloaded-ebooks")]
     public async Task<IActionResult> GetTopDownloadedEbooksAsync([FromQuery] int days = 30)
     {

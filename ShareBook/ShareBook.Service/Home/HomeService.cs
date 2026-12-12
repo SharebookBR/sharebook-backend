@@ -7,6 +7,7 @@ using ShareBook.Service.BookDownloadEvents;
 using ShareBook.Service.Upload;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -16,16 +17,19 @@ public class HomeService(
     IBookRepository bookRepository,
     ICategoryRepository categoryRepository,
     IUploadService uploadService,
+    IBookDownloadEventRepository downloadEventRepository,
     IBookDownloadEventService bookDownloadEventService) : IHomeService
 {
     private const int FeaturedPrintedBooks = 15;
     private const int ShowcaseCategories = 3;
     private const int BooksPerCategory = 10;
     private const int TopDownloadedBooks = 15;
+    private const int WeeklySurpriseMinimumBooks = 10;
 
     private readonly IBookRepository _bookRepository = bookRepository;
     private readonly ICategoryRepository _categoryRepository = categoryRepository;
     private readonly IUploadService _uploadService = uploadService;
+    private readonly IBookDownloadEventRepository _downloadEventRepository = downloadEventRepository;
     private readonly IBookDownloadEventService _bookDownloadEventService = bookDownloadEventService;
 
     public async Task<List<HomeShowcaseBookDTO>> GetFeaturedPrintedBooksAsync()
@@ -107,6 +111,66 @@ public class HomeService(
         }
 
         return result;
+    }
+
+    public async Task<HomeShowcaseCategoryDTO?> GetWeeklySurpriseCategoryAsync()
+    {
+        var recentDownloadCounts = _downloadEventRepository.Get()
+            .Where(download => download.DownloadedAtUtc >= DateTime.UtcNow.AddDays(-30))
+            .GroupBy(download => download.BookId)
+            .Select(group => new { BookId = group.Key, Count = group.Count() });
+
+        var eligibleCategories = await _bookRepository.Get()
+            .Where(book => (book.Status == BookStatus.Available || book.Status == BookStatus.Scheduled)
+                && book.Type == BookType.Eletronic
+                && book.Category.ParentCategoryId != null
+                && book.Category.Name != "Bruxas & Magia"
+                && book.Category.Name != "Geral")
+            .GroupJoin(
+                recentDownloadCounts,
+                book => book.Id,
+                download => download.BookId,
+                (book, downloads) => new { Book = book, RecentDownloads = downloads.Select(download => download.Count).FirstOrDefault() })
+            .GroupBy(book => new
+            {
+                book.Book.CategoryId,
+                book.Book.Category.Name,
+                ParentName = book.Book.Category.ParentCategory!.Name
+            })
+            .Where(group => group.Count() >= WeeklySurpriseMinimumBooks
+                && group.Sum(book => book.RecentDownloads) > 0)
+            .Select(group => new
+            {
+                Id = group.Key.CategoryId,
+                group.Key.Name,
+                group.Key.ParentName
+            })
+            .OrderBy(category => category.Id)
+            .ToListAsync();
+
+        if (eligibleCategories.Count == 0)
+            return null;
+
+        var now = DateTime.UtcNow;
+        var weeklyIndex = (ISOWeek.GetYear(now) * 53 + ISOWeek.GetWeekOfYear(now)) % eligibleCategories.Count;
+        var category = eligibleCategories[weeklyIndex];
+
+        var books = await _bookRepository.Get()
+            .Where(book => book.CategoryId == category.Id
+                && (book.Status == BookStatus.Available || book.Status == BookStatus.Scheduled)
+                && book.Type == BookType.Eletronic)
+            .OrderBy(book => book.Title)
+            .ThenBy(book => book.Id)
+            .Take(BooksPerCategory)
+            .ToListAsync();
+
+        return new HomeShowcaseCategoryDTO
+        {
+            Id = category.Id,
+            Name = category.Name,
+            ParentName = category.ParentName,
+            Books = books.Select(ToShowcaseBook).ToList()
+        };
     }
 
     private HomeShowcaseBookDTO ToShowcaseBook(Book book)

@@ -83,6 +83,29 @@ public class HomeTests(ShareBookTestsFixture fixture)
     }
 
     [Fact]
+    public async Task WeeklySurpriseCategory_ReturnsAnEligibleSubcategoryWhenAvailable()
+    {
+        var response = await _fixture.ShareBookApiClient.GetAsync("api/home/weekly-surprise-category");
+
+        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
+
+        if (response.StatusCode == HttpStatusCode.NoContent)
+            return;
+
+        var surprise = JsonConvert.DeserializeObject<HomeShowcaseCategoryDTO>(
+            await response.Content.ReadAsStringAsync());
+
+        if (surprise is null)
+            return;
+
+        surprise.ParentName.Should().NotBeNullOrWhiteSpace();
+        surprise.Name.Should().NotBe("Bruxas & Magia");
+        surprise.Name.Should().NotBe("Geral");
+        surprise.Books.Should().HaveCountLessThanOrEqualTo(10);
+        surprise.Books.Should().OnlyContain(book => book.Type == BookType.Eletronic.ToString());
+    }
+
+    [Fact]
     public async Task BookCover_HasTemporaryBrowserCache()
     {
         var response = await _fixture.ShareBookApiClient.GetAsync(
