@@ -18,7 +18,8 @@ public class HomeService(
     ICategoryRepository categoryRepository,
     IUploadService uploadService,
     IBookDownloadEventRepository downloadEventRepository,
-    IBookDownloadEventService bookDownloadEventService) : IHomeService
+    IBookDownloadEventService bookDownloadEventService,
+    IHomeShowcasePlanRepository homeShowcasePlanRepository) : IHomeService
 {
     private const int FeaturedPrintedBooks = 15;
     private const int ShowcaseCategories = 3;
@@ -31,6 +32,7 @@ public class HomeService(
     private readonly IUploadService _uploadService = uploadService;
     private readonly IBookDownloadEventRepository _downloadEventRepository = downloadEventRepository;
     private readonly IBookDownloadEventService _bookDownloadEventService = bookDownloadEventService;
+    private readonly IHomeShowcasePlanRepository _homeShowcasePlanRepository = homeShowcasePlanRepository;
 
     public async Task<List<HomeShowcaseBookDTO>> GetFeaturedPrintedBooksAsync()
     {
@@ -115,6 +117,32 @@ public class HomeService(
 
     public async Task<HomeShowcaseCategoryDTO?> GetWeeklySurpriseCategoryAsync()
     {
+        var weekStart = GetWeekStart(DateTime.UtcNow);
+        var plannedCategory = await _homeShowcasePlanRepository.Get()
+            .Where(plan => plan.WeekStart == weekStart)
+            .Select(plan => new
+            {
+                plan.CategoryId,
+                plan.Category.Name,
+                ParentName = plan.Category.ParentCategory!.Name
+            })
+            .SingleOrDefaultAsync();
+
+        if (plannedCategory is not null)
+        {
+            var plannedBooks = await GetElectronicBooksForCategoryAsync(plannedCategory.CategoryId);
+            if (plannedBooks.Count > 0)
+            {
+                return new HomeShowcaseCategoryDTO
+                {
+                    Id = plannedCategory.CategoryId,
+                    Name = plannedCategory.Name,
+                    ParentName = plannedCategory.ParentName,
+                    Books = plannedBooks.Select(ToShowcaseBook).ToList()
+                };
+            }
+        }
+
         var recentDownloadCounts = _downloadEventRepository.Get()
             .Where(download => download.DownloadedAtUtc >= DateTime.UtcNow.AddDays(-30))
             .GroupBy(download => download.BookId)
@@ -155,14 +183,7 @@ public class HomeService(
         var weeklyIndex = (ISOWeek.GetYear(now) * 53 + ISOWeek.GetWeekOfYear(now)) % eligibleCategories.Count;
         var category = eligibleCategories[weeklyIndex];
 
-        var books = await _bookRepository.Get()
-            .Where(book => book.CategoryId == category.Id
-                && (book.Status == BookStatus.Available || book.Status == BookStatus.Scheduled)
-                && book.Type == BookType.Eletronic)
-            .OrderBy(book => book.Title)
-            .ThenBy(book => book.Id)
-            .Take(BooksPerCategory)
-            .ToListAsync();
+        var books = await GetElectronicBooksForCategoryAsync(category.Id);
 
         return new HomeShowcaseCategoryDTO
         {
@@ -171,6 +192,24 @@ public class HomeService(
             ParentName = category.ParentName,
             Books = books.Select(ToShowcaseBook).ToList()
         };
+    }
+
+    private Task<List<Book>> GetElectronicBooksForCategoryAsync(Guid categoryId)
+    {
+        return _bookRepository.Get()
+            .Where(book => book.CategoryId == categoryId
+                && (book.Status == BookStatus.Available || book.Status == BookStatus.Scheduled)
+                && book.Type == BookType.Eletronic)
+            .OrderBy(book => book.Title)
+            .ThenBy(book => book.Id)
+            .Take(BooksPerCategory)
+            .ToListAsync();
+    }
+
+    private static DateOnly GetWeekStart(DateTime utcNow)
+    {
+        var daysSinceMonday = ((int)utcNow.DayOfWeek + 6) % 7;
+        return DateOnly.FromDateTime(utcNow.Date.AddDays(-daysSinceMonday));
     }
 
     private HomeShowcaseBookDTO ToShowcaseBook(Book book)

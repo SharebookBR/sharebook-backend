@@ -396,6 +396,31 @@ namespace ShareBook.Infra.Data.Migrations
                     b.ToTable("EFLogs");
                 });
 
+            modelBuilder.Entity("ShareBook.Domain.HomeShowcasePlan", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CategoryId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("CreationDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateOnly>("WeekStart")
+                        .HasColumnType("date");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CategoryId");
+
+                    b.HasIndex("WeekStart")
+                        .IsUnique();
+
+                    b.ToTable("HomeShowcasePlans");
+                });
+
             modelBuilder.Entity("ShareBook.Domain.JobHistory", b =>
                 {
                     b.Property<Guid>("Id")
@@ -930,6 +955,17 @@ namespace ShareBook.Infra.Data.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("ParentCategory");
+                });
+
+            modelBuilder.Entity("ShareBook.Domain.HomeShowcasePlan", b =>
+                {
+                    b.HasOne("ShareBook.Domain.Category", "Category")
+                        .WithMany()
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Category");
                 });
 
             modelBuilder.Entity("ShareBook.Domain.MeetupParticipant", b =>

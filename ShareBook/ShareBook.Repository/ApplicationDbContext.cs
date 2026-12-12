@@ -35,6 +35,7 @@ public class ApplicationDbContext : DbContext
     public DbSet<Address> Addresses { get; set; }
     public DbSet<JobHistory> JobHistories { get; set; }
     public DbSet<AccessHistory> AccessHistories { get; set; }
+    public DbSet<HomeShowcasePlan> HomeShowcasePlans { get; set; }
     public DbSet<Meetup> Meetups { get; set; }
     public DbSet<MeetupParticipant> MeetupParticipants { get; set; }
 

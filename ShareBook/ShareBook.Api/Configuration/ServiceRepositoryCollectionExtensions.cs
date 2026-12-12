@@ -66,6 +66,7 @@ public static class ServiceRepositoryCollectionExtensions
         //repositories
         services.AddScoped<IBookRepository, BookRepository>();
         services.AddScoped<IBookDownloadEventRepository, BookDownloadEventRepository>();
+        services.AddScoped<IHomeShowcasePlanRepository, HomeShowcasePlanRepository>();
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<ICategoryRepository, CategoryRepository>();
         services.AddScoped<IJobHistoryRepository, JobHistoryRepository>();

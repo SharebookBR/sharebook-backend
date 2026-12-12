@@ -106,6 +106,63 @@ public class HomeTests(ShareBookTestsFixture fixture)
     }
 
     [Fact]
+    public async Task WeeklySurpriseCategory_UsesTheEditorialPlanForTheCurrentWeekWhenItHasBooks()
+    {
+        var suffix = Guid.NewGuid().ToString("N");
+        var parentCategory = new Category
+        {
+            Name = $"Editorial plan parent {suffix}",
+            CreationDate = DateTime.UtcNow
+        };
+        var plannedCategory = new Category
+        {
+            Name = $"Editorial plan category {suffix}",
+            ParentCategory = parentCategory,
+            CreationDate = DateTime.UtcNow
+        };
+        var plannedBook = new Book
+        {
+            Title = "Livro da temporada editorial",
+            Author = "Sharebook",
+            Slug = $"livro-temporada-{suffix}",
+            ImageSlug = "livro-temporada.jpg",
+            Status = BookStatus.Available,
+            Type = BookType.Eletronic,
+            Category = plannedCategory,
+            CreationDate = DateTime.UtcNow
+        };
+        _fixture.ApplicationDbContext.Books.Add(plannedBook);
+        await _fixture.ApplicationDbContext.SaveChangesAsync();
+
+        var today = DateTime.UtcNow.Date;
+        var daysSinceMonday = ((int)today.DayOfWeek + 6) % 7;
+        var weekStart = DateOnly.FromDateTime(today.AddDays(-daysSinceMonday));
+
+        var existingPlans = _fixture.ApplicationDbContext.HomeShowcasePlans
+            .Where(plan => plan.WeekStart == weekStart)
+            .ToList();
+        _fixture.ApplicationDbContext.HomeShowcasePlans.RemoveRange(existingPlans);
+        _fixture.ApplicationDbContext.HomeShowcasePlans.Add(new HomeShowcasePlan
+        {
+            WeekStart = weekStart,
+            CategoryId = plannedCategory.Id,
+            CreationDate = DateTime.UtcNow
+        });
+        await _fixture.ApplicationDbContext.SaveChangesAsync();
+
+        var response = await _fixture.ShareBookApiClient.GetAsync("api/home/weekly-surprise-category");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var surprise = JsonConvert.DeserializeObject<HomeShowcaseCategoryDTO>(
+            await response.Content.ReadAsStringAsync());
+
+        surprise.Should().NotBeNull();
+        surprise!.Id.Should().Be(plannedCategory.Id);
+        surprise.Books.Should().NotBeEmpty();
+        surprise.Books.Should().OnlyContain(book => book.Type == BookType.Eletronic.ToString());
+    }
+
+    [Fact]
     public async Task BookCover_HasTemporaryBrowserCache()
     {
         var response = await _fixture.ShareBookApiClient.GetAsync(
