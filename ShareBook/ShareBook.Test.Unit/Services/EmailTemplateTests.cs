@@ -150,24 +150,25 @@ public class EmailTemplateTests
         var vm = new
         {
             Name = "Maria",
-            BookCountMessage = "Hoje chegaram 3 livros novos.",
-            BookListHtml = "<tr><td>Lord of the Rings</td></tr>",
+            BookCountMessage = "Chegaram 3 livros físicos nas categorias que você acompanha.",
+            BookListHtml = "<table><tr><td>Lord of the Rings</td></tr></table>",
+            AdditionalBooksMessage = string.Empty,
             FrontendUrl = "https://www.sharebook.com.br",
             UnsubscribeUrl = "https://www.sharebook.com.br/unsubscribe/token"
         };
 
         var result = await emailTemplate.GenerateHtmlFromTemplateAsync("PrintedBooksDigestTemplate", vm);
 
-        Assert.Contains("<title>Novos livros chegaram à vitrine</title>", result);
-        Assert.Contains("<h2>Novos livros chegaram à vitrine</h2>", result);
+        Assert.Contains("<title>Novidades na vitrine</title>", result);
+        Assert.Contains("Novidades para você descobrir", result);
+        Assert.Contains("Sharebook · livros físicos", result);
         Assert.Contains("Olá, Maria.", result);
-        Assert.Contains("A vitrine do Sharebook recebeu novos livros físicos hoje.", result);
-        Assert.Contains("Hoje chegaram 3 livros novos.", result);
-        Assert.Contains("talvez tenha um título esperando justamente por você", result);
-        Assert.Contains("<tr><td>Lord of the Rings</td></tr>", result);
-        Assert.Contains("href=\"https://www.sharebook.com.br\" class=\"button\"", result);
-        Assert.Contains("Ver novidades na vitrine", result);
-        Assert.DoesNotContain("Livros novos disponíveis hoje", result);
+        Assert.Contains("Chegaram 3 livros físicos nas categorias que você acompanha.", result);
+        Assert.Contains("Escolha com calma", result);
+        Assert.Contains("<table><tr><td>Lord of the Rings</td></tr></table>", result);
+        Assert.Contains("href=\"https://www.sharebook.com.br\" class=\"catalog-link\"", result);
+        Assert.Contains("Ver toda a vitrine", result);
+        Assert.DoesNotContain("Ver novidades na vitrine", result);
     }
 
     [Fact]

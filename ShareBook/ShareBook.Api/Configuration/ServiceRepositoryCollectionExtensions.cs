@@ -88,6 +88,7 @@ public static class ServiceRepositoryCollectionExtensions
         //Email
         services.AddScoped<IEmailService, EmailService>();
         services.AddSingleton<IEmailTemplate, EmailTemplate>();
+        services.AddScoped<IPrintedBooksDigestEmailFactory, PrintedBooksDigestEmailFactory>();
 
         //Upload
         services.AddScoped<IUploadService, UploadService>();

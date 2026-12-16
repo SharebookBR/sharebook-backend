@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Novos livros chegaram à vitrine</title>
+    <title>Novidades na vitrine</title>
     <style>
         * {
             margin: 0;
@@ -13,8 +13,8 @@
 
         body {
             font-family: Helvetica, Arial, sans-serif;
-            line-height: 1.6;
-            color: #757575;
+            line-height: 1.5;
+            color: #4b5560;
             background-color: #f4f4f4;
         }
 
@@ -25,33 +25,39 @@
         }
 
         .main-content {
-            padding: 27px 18px 32px;
+            padding: 30px 22px 32px;
         }
 
         h2 {
             color: #222;
-            font-size: 28px;
+            font-size: 27px;
             font-weight: bold;
-            line-height: 1.5;
-            margin-bottom: 20px;
+            line-height: 1.25;
+            margin-bottom: 14px;
         }
 
         .message {
-            font-size: 18px;
-            margin-bottom: 20px;
+            font-size: 16px;
+            line-height: 1.6;
+            margin-bottom: 24px;
         }
 
-        .button {
-            display: block;
-            background-color: #009FC7;
-            color: white;
-            text-decoration: none;
+        .eyebrow {
+            color: #009FC7;
+            font-size: 12px;
             font-weight: bold;
-            font-size: 18px;
-            padding: 18px;
-            text-align: center;
-            border-radius: 3px;
-            margin: 30px 0;
+            letter-spacing: 1.2px;
+            margin-bottom: 8px;
+            text-transform: uppercase;
+        }
+
+        .catalog-link {
+            color: #009FC7;
+            display: inline-block;
+            font-size: 15px;
+            font-weight: bold;
+            margin-top: 8px;
+            text-decoration: none;
         }
 
         .footer {
@@ -112,22 +118,22 @@
 <body>
     <div class="container">
         <div class="main-content">
-            <h2>Novos livros chegaram à vitrine</h2>
+            <div class="eyebrow">Sharebook · livros físicos</div>
+            <h2>Novidades para você descobrir</h2>
 
             <div class="message">
                 Olá, {Name}.<br><br>
-                A vitrine do Sharebook recebeu novos livros físicos hoje.<br><br>
                 {BookCountMessage}<br><br>
-                Dê uma olhada com calma: talvez tenha um título esperando justamente por você.
+                Escolha com calma. Se algum falar com você, marque seu interesse.
             </div>
 
-            <table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin: 24px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin: 0;">
                 {BookListHtml}
             </table>
 
-            <a href="{FrontendUrl}" class="button" target="_blank">
-                Ver novidades na vitrine
-            </a>
+            {AdditionalBooksMessage}
+
+            <a href="{FrontendUrl}" class="catalog-link" target="_blank">Ver toda a vitrine &rarr;</a>
         </div>
 
         <div class="footer">

@@ -11,7 +11,6 @@ using ShareBook.Service.AwsSqs.Dto;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
 using System.Threading.Tasks;
 
 namespace Sharebook.Jobs;
@@ -22,14 +21,14 @@ public class NewBookGetInterestedUsers : GenericJob, IJob
     private readonly IBookRepository _bookRepository;
     private readonly IUserService _userService;
     private readonly IConfiguration _configuration;
-    private readonly IEmailTemplate _emailTemplate;
+    private readonly IPrintedBooksDigestEmailFactory _digestEmailFactory;
 
     public NewBookGetInterestedUsers(
         IJobHistoryRepository jobHistoryRepo,
         MailSenderLowPriorityQueue mailSenderLowPriorityQueue,
         IUserService userService,
         IConfiguration configuration,
-        IEmailTemplate emailTemplate,
+        IPrintedBooksDigestEmailFactory digestEmailFactory,
         ILoggerFactory loggerFactory,
         TimeProvider timeProvider,
         IBookRepository bookRepository) : base(jobHistoryRepo, loggerFactory, timeProvider)
@@ -44,7 +43,7 @@ public class NewBookGetInterestedUsers : GenericJob, IJob
         _mailSenderLowPriorityQueue = mailSenderLowPriorityQueue;
         _userService = userService;
         _configuration = configuration;
-        _emailTemplate = emailTemplate;
+        _digestEmailFactory = digestEmailFactory;
         _bookRepository = bookRepository;
     }
 
@@ -97,7 +96,6 @@ public class NewBookGetInterestedUsers : GenericJob, IJob
             };
         }
 
-        var frontendUrl = _configuration["ServerSettings:FrontendUrl"]!;
         var totalEmailsQueued = 0;
 
         foreach (var (userId, entry) in userBooks)
@@ -108,31 +106,12 @@ public class NewBookGetInterestedUsers : GenericJob, IJob
                 continue;
             }
 
-            var bookListHtml = BuildBookListHtml(entry.Books, frontendUrl);
-            var unsubscribeToken = _userService.GenerateUnsubscribeToken(entry.User.Id);
-            var unsubscribeUrl = $"{frontendUrl}/descadastrar?userId={entry.User.Id}&token={unsubscribeToken}";
-
-            var bookCount = entry.Books.Count;
-            var bookCountMsg = bookCount == 1
-                ? "Chegou 1 livro novo hoje para você."
-                : $"Chegaram {bookCount} livros novos hoje para você.";
-
-            var vm = new
-            {
-                Name = "{name}", // o MailSender substitui pelo nome do destinatário
-                BookCount = bookCount,
-                BookCountMessage = bookCountMsg,
-                BookListHtml = bookListHtml,
-                FrontendUrl = frontendUrl,
-                UnsubscribeUrl = unsubscribeUrl
-            };
-
-            var bodyHtml = await _emailTemplate.GenerateHtmlFromTemplateAsync("PrintedBooksDigestTemplate", vm);
+            var digestEmail = await _digestEmailFactory.CreateAsync(entry.User, entry.Books);
 
             var mailBody = new MailSenderbody
             {
-                Subject = "Novos livros para você hoje",
-                BodyHTML = bodyHtml,
+                Subject = digestEmail.Subject,
+                BodyHTML = digestEmail.BodyHtml,
                 Destinations = new List<Destination>
                 {
                     new Destination { Name = entry.User.FirstName, Email = entry.User.Email }
@@ -151,23 +130,4 @@ public class NewBookGetInterestedUsers : GenericJob, IJob
         };
     }
 
-    private static string BuildBookListHtml(List<Book> books, string frontendUrl)
-    {
-        var sb = new StringBuilder();
-        for (int i = 0; i < books.Count; i++)
-        {
-            var book = books[i];
-            var borderBottom = i < books.Count - 1 ? "border-bottom:1px solid #f0f0f0;" : "";
-            sb.Append($@"<tr style=""{borderBottom}"">
-                <td style=""padding:14px 0;vertical-align:middle;"">
-                    <a href=""{frontendUrl}/livros/{book.Slug}"" style=""color:#009FC7;font-weight:bold;text-decoration:none;font-size:16px;"">{book.Title}</a><br>
-                    <span style=""color:#aaa;font-size:14px;"">{book.Author}</span>
-                </td>
-                <td style=""padding:14px 0;vertical-align:middle;text-align:right;white-space:nowrap;"">
-                    <a href=""{frontendUrl}/livros/{book.Slug}"" style=""background-color:#009FC7;color:white;text-decoration:none;font-size:14px;font-weight:bold;padding:8px 16px;border-radius:3px;display:inline-block;"">Tenho interesse</a>
-                </td>
-            </tr>");
-        }
-        return sb.ToString();
-    }
 }

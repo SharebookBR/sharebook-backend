@@ -9,6 +9,9 @@ using Microsoft.Extensions.Options;
 using Sharebook.Jobs;
 using ShareBook.Api.Filters;
 using ShareBook.Api.ViewModels;
+using ShareBook.Domain;
+using ShareBook.Domain.Common;
+using ShareBook.Domain.Enums;
 using ShareBook.Helper.Extensions;
 using ShareBook.Repository;
 using ShareBook.Service;
@@ -35,6 +38,10 @@ public class OperationsController : Controller
     private readonly IConfiguration _config;
     private readonly IJobHistoryRepository _jobHistoryRepo;
     private readonly IList<IJob> _jobs;
+    private readonly IBookRepository _bookRepository;
+    private readonly IUserService _userService;
+    private readonly ICurrentUserAccessor _currentUserAccessor;
+    private readonly IPrintedBooksDigestEmailFactory _printedBooksDigestEmailFactory;
 
     public OperationsController(
         IJobExecutor executor,
@@ -44,6 +51,10 @@ public class OperationsController : Controller
         IMemoryCache memoryCache,
         IConfiguration config,
         IJobHistoryRepository jobHistoryRepo,
+        IBookRepository bookRepository,
+        IUserService userService,
+        ICurrentUserAccessor currentUserAccessor,
+        IPrintedBooksDigestEmailFactory printedBooksDigestEmailFactory,
         CancelAbandonedDonations job0,
         ChooseDateReminder job1,
         LateDonationNotification job2,
@@ -64,6 +75,10 @@ public class OperationsController : Controller
         _cache = memoryCache;
         _config = config;
         _jobHistoryRepo = jobHistoryRepo;
+        _bookRepository = bookRepository;
+        _userService = userService;
+        _currentUserAccessor = currentUserAccessor;
+        _printedBooksDigestEmailFactory = printedBooksDigestEmailFactory;
         _jobs = new List<IJob> { job0, job1, job2, job3, job4, job5, job6, job7, job8, job9, job10, job12 };
     }
 
@@ -116,6 +131,37 @@ public class OperationsController : Controller
 
         await _emailService.TestAsync(emailVM.Email, emailVM.Name);
         return Ok();
+    }
+
+    [HttpPost("PrintedBooksDigestPreview")]
+    [Authorize("Bearer")]
+    [AuthorizationFilter(Permissions.Permission.ApproveBook)]
+    public async Task<IActionResult> PrintedBooksDigestPreviewAsync()
+    {
+        var user = await _userService.FindAsync(_currentUserAccessor.RequireUserId());
+        if (user == null)
+            return NotFound();
+
+        var books = await _bookRepository.Get()
+            .Where(book => book.Type == BookType.Printed
+                           && book.Status == BookStatus.Available
+                           && !string.IsNullOrWhiteSpace(book.ImageSlug))
+            .OrderByDescending(book => book.ApprovedAt ?? DateTime.MinValue)
+            .ThenBy(book => book.Title)
+            .Take(3)
+            .ToListAsync();
+
+        if (!books.Any())
+            return BadRequest(new { message = "Não há livros físicos com capa disponíveis para a prévia." });
+
+        var preview = await _printedBooksDigestEmailFactory.CreateAsync(user, books);
+        await _emailService.SendImmediatelyAsync(user.Email, user.FirstName, preview.BodyHtml, $"[Prévia] {preview.Subject}");
+
+        return Ok(new
+        {
+            sentBooks = preview.DisplayedBooksCount,
+            additionalBooks = preview.AdditionalBooksCount
+        });
     }
 
     [HttpPost("JobTest")]
