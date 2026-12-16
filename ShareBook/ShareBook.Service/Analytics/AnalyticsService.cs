@@ -676,6 +676,8 @@ public class AnalyticsService(
             ["hunger_games_shelf_book_click"] = "hunger_games",
             ["witches_shelf_book_impression"] = "witches",
             ["witches_shelf_book_click"] = "witches",
+            ["children_shelf_book_impression"] = "children",
+            ["children_shelf_book_click"] = "children",
             ["dangerous_love_shelf_book_impression"] = "dangerous_love",
             ["dangerous_love_shelf_book_click"] = "dangerous_love",
             ["top_downloads_30d_shelf_book_impression"] = "top_downloads_30d",
