@@ -20,6 +20,7 @@ public class User : BaseEntity
     public DateTime HashCodePasswordExpiryDate { get; set; }
     public bool EmailConfirmed { get; set; } = true;
     public string? EmailConfirmationToken { get; set; }
+    public string? EmailConfirmationLinkToken { get; set; }
     public DateTime? EmailConfirmationExpiresAt { get; set; }
     public DateTime LastLogin { get; set; } = DateTime.UtcNow;
     public string? Linkedin { get; set; }
@@ -65,20 +66,31 @@ public class User : BaseEntity
                || this.HashCodePasswordExpiryDate.Date == DateTime.UtcNow.Date);
 
     /// <summary>
-    /// Gera um código de confirmação de seis dígitos e persiste somente seu hash.
-    /// O nome da coluna é legado do fluxo anterior por link; ela não guarda mais um token utilizável.
+    /// Gera as duas alternativas da confirmação: o código de seis dígitos e o link de uso único.
+    /// Apenas hashes são persistidos; o token do link só existe enquanto o e-mail é composto.
     /// </summary>
-    public string GenerateEmailConfirmationCode(DateTime expiresAt)
+    public EmailConfirmationTokens GenerateEmailConfirmationTokens(DateTime expiresAt)
     {
         EmailConfirmed = false;
         var code = System.Security.Cryptography.RandomNumberGenerator
             .GetInt32(0, 1_000_000)
             .ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
+        var linkToken = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))
+            .TrimEnd('=')
+            .Replace('+', '-')
+            .Replace('/', '_');
 
         EmailConfirmationToken = HashEmailConfirmationCode(code);
+        EmailConfirmationLinkToken = HashEmailConfirmationLinkToken(linkToken);
         EmailConfirmationExpiresAt = expiresAt;
-        return code;
+        return new EmailConfirmationTokens(code, linkToken);
     }
+
+    /// <summary>
+    /// Mantido para os chamadores que só precisam apresentar o código.
+    /// </summary>
+    public string GenerateEmailConfirmationCode(DateTime expiresAt)
+        => GenerateEmailConfirmationTokens(expiresAt).Code;
 
     public bool EmailConfirmationCodeIsValid(string code, DateTime now)
         => !EmailConfirmed
@@ -90,16 +102,34 @@ public class User : BaseEntity
            && EmailConfirmationExpiresAt.HasValue
            && EmailConfirmationExpiresAt.Value > now;
 
+    public bool EmailConfirmationLinkIsValid(string linkToken, DateTime now)
+        => !EmailConfirmed
+           && !string.IsNullOrWhiteSpace(EmailConfirmationLinkToken)
+           && IsExpectedLinkToken(linkToken)
+           && EmailConfirmationExpiresAt.HasValue
+           && EmailConfirmationExpiresAt.Value > now;
+
     public void ConfirmEmail()
     {
         EmailConfirmed = true;
         EmailConfirmationToken = null;
+        EmailConfirmationLinkToken = null;
         EmailConfirmationExpiresAt = null;
     }
 
     private static string HashEmailConfirmationCode(string code)
         => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(code)));
+
+    public static string HashEmailConfirmationLinkToken(string linkToken)
+        => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(linkToken)));
+
+    private bool IsExpectedLinkToken(string linkToken)
+        => !string.IsNullOrWhiteSpace(linkToken)
+           && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+               System.Text.Encoding.UTF8.GetBytes(EmailConfirmationLinkToken!),
+               System.Text.Encoding.UTF8.GetBytes(HashEmailConfirmationLinkToken(linkToken)));
 
     public void Change(string email, string name, string? linkedin, string? instagram, string? phone, bool AllowSendingEmail)
     {
@@ -167,3 +197,5 @@ public class User : BaseEntity
 
     }
 }
+
+public sealed record EmailConfirmationTokens(string Code, string LinkToken);

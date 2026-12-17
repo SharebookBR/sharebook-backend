@@ -48,6 +48,7 @@ public class UserService(IUserRepository userRepository, IBookRepository bookRep
     private const string InvalidCredentialsMessage = "E-mail ou senha inválidos.";
     private const string PasswordRecoveryAcceptedMessage = "Se houver uma conta com este e-mail, enviaremos as instruções para recuperação da senha.";
     private const string EmailConfirmationCodeSentMessage = "Se sua conta ainda precisar de confirmação, enviaremos um código para o seu e-mail.";
+    private static readonly TimeSpan EmailConfirmationLifetime = TimeSpan.FromHours(24);
 
     #region Public
 
@@ -289,6 +290,31 @@ public class UserService(IUserRepository userRepository, IBookRepository bookRep
         return result;
     }
 
+    public async Task<Result> ConfirmEmailLinkAsync(string linkToken)
+    {
+        var result = new Result();
+        if (string.IsNullOrWhiteSpace(linkToken))
+        {
+            result.Messages.Add("O link é inválido ou expirou. Envie um novo código e tente novamente.");
+            return result;
+        }
+
+        var tokenHash = User.HashEmailConfirmationLinkToken(linkToken);
+        var user = await _repository.FindAsync(u => u.EmailConfirmationLinkToken == tokenHash);
+
+        if (user == null || !user.EmailConfirmationLinkIsValid(linkToken, _timeProvider.GetUtcNow().UtcDateTime))
+        {
+            result.Messages.Add("O link é inválido ou expirou. Envie um novo código e tente novamente.");
+            return result;
+        }
+
+        user.ConfirmEmail();
+        await _repository.UpdateAsync(user);
+        result.Value = user;
+        result.SuccessMessage = "E-mail confirmado. Vamos te levar para a vitrine.";
+        return result;
+    }
+
     public async Task<Result> SendEmailConfirmationCodeAsync(string email)
     {
         var result = new Result { SuccessMessage = EmailConfirmationCodeSentMessage };
@@ -298,9 +324,9 @@ public class UserService(IUserRepository userRepository, IBookRepository bookRep
         if (user == null || user.EmailConfirmed)
             return result;
 
-        var code = user.GenerateEmailConfirmationCode(_timeProvider.GetUtcNow().UtcDateTime.AddMinutes(30));
+        var confirmation = user.GenerateEmailConfirmationTokens(_timeProvider.GetUtcNow().UtcDateTime.Add(EmailConfirmationLifetime));
         await _repository.UpdateAsync(user);
-        await _userEmailService.SendEmailConfirmationCodeAsync(user, code);
+        await _userEmailService.SendEmailConfirmationCodeAsync(user, confirmation.Code, confirmation.LinkToken);
         return result;
     }
 

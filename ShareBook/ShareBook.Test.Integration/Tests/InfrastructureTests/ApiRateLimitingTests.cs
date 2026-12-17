@@ -93,12 +93,43 @@ public class ApiRateLimitingTests
         var user = await context.Users.SingleAsync(x => x.Id == confirmation.UserId);
         user.EmailConfirmed.Should().BeTrue();
         user.EmailConfirmationToken.Should().BeNull();
+        user.EmailConfirmationLinkToken.Should().BeNull();
         user.EmailConfirmationExpiresAt.Should().BeNull();
 
         var secondUse = await client.PutAsJsonAsync("/api/Account/ConfirmEmail", new
         {
             email = "unconfirmed@example.com",
             code = confirmation.Code
+        });
+        secondUse.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task ConfirmEmailLink_RequiresAnExplicitRequestAndUnlocksTheAccount()
+    {
+        using var factory = new ShareBookWebAppFactory();
+        var confirmation = await SeedUnconfirmedUserAsync(factory);
+        using var client = factory.CreateClient();
+
+        var response = await client.PutAsJsonAsync("/api/Account/ConfirmEmailLink", new
+        {
+            token = confirmation.LinkToken
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var responseBody = await response.Content.ReadAsStringAsync();
+        responseBody.Should().Contain("\"authenticated\":true");
+        using var scope = factory.Services.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var user = await context.Users.SingleAsync(x => x.Id == confirmation.UserId);
+        user.EmailConfirmed.Should().BeTrue();
+        user.EmailConfirmationToken.Should().BeNull();
+        user.EmailConfirmationLinkToken.Should().BeNull();
+        user.EmailConfirmationExpiresAt.Should().BeNull();
+
+        var secondUse = await client.PutAsJsonAsync("/api/Account/ConfirmEmailLink", new
+        {
+            token = confirmation.LinkToken
         });
         secondUse.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
@@ -244,7 +275,7 @@ public class ApiRateLimitingTests
         await context.SaveChangesAsync();
     }
 
-    private static async Task<(Guid UserId, string Code)> SeedUnconfirmedUserAsync(
+    private static async Task<(Guid UserId, string Code, string LinkToken)> SeedUnconfirmedUserAsync(
         ShareBookWebAppFactory factory,
         string email = "unconfirmed@example.com")
     {
@@ -258,9 +289,9 @@ public class ApiRateLimitingTests
             PasswordSalt = "not-used",
             LastLogin = DateTime.UtcNow.AddMinutes(-1)
         };
-        var code = user.GenerateEmailConfirmationCode(DateTime.UtcNow.AddMinutes(30));
+        var confirmation = user.GenerateEmailConfirmationTokens(DateTime.UtcNow.AddHours(24));
         context.Users.Add(user);
         await context.SaveChangesAsync();
-        return (user.Id, code);
+        return (user.Id, confirmation.Code, confirmation.LinkToken);
     }
 }

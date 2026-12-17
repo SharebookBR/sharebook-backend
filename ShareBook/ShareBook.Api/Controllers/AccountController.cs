@@ -333,6 +333,23 @@ public class AccountController(IUserService userService,
         return Ok(result);
     }
 
+    [HttpPut("ConfirmEmailLink")]
+    [EnableRateLimiting(ApiRateLimitPolicies.ConfirmEmailCode)]
+    [ProducesResponseType(typeof(Result), 200)]
+    [ProducesResponseType(typeof(Result), 400)]
+    public async Task<IActionResult> ConfirmEmailLinkAsync(
+        [FromBody] ConfirmEmailLinkVM model,
+        [FromServices] SigningConfigurations signingConfigurations,
+        [FromServices] TokenConfigurations tokenConfigurations)
+    {
+        var result = await _userService.ConfirmEmailLinkAsync(model.Token);
+        if (!result.Success || result.Value is not User user)
+            return BadRequest(result);
+
+        result.Value = _signManager.GenerateTokenAndSetIdentity(user, signingConfigurations, tokenConfigurations);
+        return Ok(result);
+    }
+
     #endregion PUT
 
     private bool IsValidClientVersion(string client, string clientVersion)

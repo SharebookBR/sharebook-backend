@@ -232,7 +232,7 @@ public class UserServiceTests
     }
 
     [Fact]
-    public async Task SendEmailConfirmationCode_ExpiresAfterThirtyMinutes()
+    public async Task SendEmailConfirmationCode_ExpiresAfterTwentyFourHours()
     {
         await using var context = CreateContext();
         var now = new DateTimeOffset(2026, 12, 9, 23, 0, 0, TimeSpan.Zero);
@@ -245,8 +245,8 @@ public class UserServiceTests
             .SendEmailConfirmationCodeAsync(user.Email);
 
         Assert.True(result.Success);
-        Assert.Equal(now.UtcDateTime.AddMinutes(30), user.EmailConfirmationExpiresAt);
-        userEmailServiceMock.Verify(service => service.SendEmailConfirmationCodeAsync(user, It.IsAny<string>()), Times.Once);
+        Assert.Equal(now.UtcDateTime.AddHours(24), user.EmailConfirmationExpiresAt);
+        userEmailServiceMock.Verify(service => service.SendEmailConfirmationCodeAsync(user, It.IsAny<string>(), It.IsAny<string>()), Times.Once);
     }
     #endregion
 

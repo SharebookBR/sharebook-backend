@@ -80,23 +80,43 @@ public class UserTests
     }
 
     [Fact]
-    public void EmailConfirmationCode_IsSingleUseAndExpires()
+    public void EmailConfirmationTokens_AreSingleUseAndExpire()
     {
         var now = DateTime.UtcNow;
         var user = new User();
 
-        var code = user.GenerateEmailConfirmationCode(now.AddMinutes(30));
+        var confirmation = user.GenerateEmailConfirmationTokens(now.AddHours(24));
 
         Assert.False(user.EmailConfirmed);
-        Assert.NotEqual(code, user.EmailConfirmationToken);
-        Assert.True(user.EmailConfirmationCodeIsValid(code, now));
+        Assert.NotEqual(confirmation.Code, user.EmailConfirmationToken);
+        Assert.NotEqual(confirmation.LinkToken, user.EmailConfirmationLinkToken);
+        Assert.True(user.EmailConfirmationCodeIsValid(confirmation.Code, now));
+        Assert.True(user.EmailConfirmationLinkIsValid(confirmation.LinkToken, now));
         Assert.False(user.EmailConfirmationCodeIsValid("000000", now));
-        Assert.False(user.EmailConfirmationCodeIsValid(code, now.AddMinutes(30)));
+        Assert.False(user.EmailConfirmationLinkIsValid("token-invalido", now));
+        Assert.False(user.EmailConfirmationCodeIsValid(confirmation.Code, now.AddHours(24)));
+        Assert.False(user.EmailConfirmationLinkIsValid(confirmation.LinkToken, now.AddHours(24)));
 
         user.ConfirmEmail();
 
         Assert.True(user.EmailConfirmed);
         Assert.Null(user.EmailConfirmationToken);
+        Assert.Null(user.EmailConfirmationLinkToken);
         Assert.Null(user.EmailConfirmationExpiresAt);
+    }
+
+    [Fact]
+    public void GeneratingNewEmailConfirmationTokens_InvalidatesBothPreviousAlternatives()
+    {
+        var now = DateTime.UtcNow;
+        var user = new User();
+        var first = user.GenerateEmailConfirmationTokens(now.AddHours(24));
+
+        var second = user.GenerateEmailConfirmationTokens(now.AddHours(24));
+
+        Assert.False(user.EmailConfirmationCodeIsValid(first.Code, now));
+        Assert.False(user.EmailConfirmationLinkIsValid(first.LinkToken, now));
+        Assert.True(user.EmailConfirmationCodeIsValid(second.Code, now));
+        Assert.True(user.EmailConfirmationLinkIsValid(second.LinkToken, now));
     }
 }

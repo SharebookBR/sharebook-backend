@@ -773,6 +773,10 @@ namespace ShareBook.Infra.Data.Migrations
                     b.Property<DateTime?>("EmailConfirmationExpiresAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("EmailConfirmationLinkToken")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<string>("EmailConfirmationToken")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
@@ -833,6 +837,9 @@ namespace ShareBook.Infra.Data.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("Email")
+                        .IsUnique();
+
+                    b.HasIndex("EmailConfirmationLinkToken")
                         .IsUnique();
 
                     b.ToTable("Users");
