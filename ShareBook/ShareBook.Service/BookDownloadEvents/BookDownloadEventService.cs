@@ -43,6 +43,42 @@ public class BookDownloadEventService(
             .CountAsync();
     }
 
+    public async Task<List<MyDownloadedEbookDTO>> GetDistinctDownloadedEbooksAsync(Guid userId)
+    {
+        var downloadedBooks = await _downloadEventRepository.Get()
+            .AsNoTracking()
+            .Where(download => download.UserId == userId)
+            .GroupBy(download => download.BookId)
+            .Select(downloadsByBook => new
+            {
+                BookId = downloadsByBook.Key,
+                LastDownloadedAtUtc = downloadsByBook.Max(download => download.DownloadedAtUtc)
+            })
+            .Join(
+                _bookRepository.Get().AsNoTracking(),
+                download => download.BookId,
+                book => book.Id,
+                (download, book) => new
+                {
+                    download.LastDownloadedAtUtc,
+                    Book = book
+                })
+            .Where(result => result.Book.Type == BookType.Eletronic)
+            .OrderByDescending(result => result.LastDownloadedAtUtc)
+            .Select(result => new MyDownloadedEbookDTO
+            {
+                Id = result.Book.Id,
+                Title = result.Book.Title,
+                Author = result.Book.Author,
+                Slug = result.Book.Slug,
+                ImageSlug = result.Book.ImageSlug,
+                ImageVersion = result.Book.ImageVersion
+            })
+            .ToListAsync();
+
+        return downloadedBooks;
+    }
+
     public async Task<List<HomeShowcaseBookDTO>> GetTopDownloadedEbooksAsync(int days, int limit)
     {
         var take = limit <= 0 ? 15 : limit;

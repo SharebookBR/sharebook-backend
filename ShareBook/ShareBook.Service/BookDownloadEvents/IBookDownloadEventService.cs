@@ -12,5 +12,7 @@ public interface IBookDownloadEventService
 
     Task<int> GetDistinctDownloadedBooksCountAsync(Guid userId);
 
+    Task<List<MyDownloadedEbookDTO>> GetDistinctDownloadedEbooksAsync(Guid userId);
+
     Task<List<HomeShowcaseBookDTO>> GetTopDownloadedEbooksAsync(int days, int limit);
 }

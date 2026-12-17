@@ -27,6 +27,7 @@ using ShareBook.Service.Recaptcha;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Linq.Expressions;
 using System.Net;
 using System.Threading;
@@ -659,9 +660,19 @@ public class BookController(IBookService bookService,
     public async Task<MyEbookDownloadsSummaryVM> MyDownloadsSummaryAsync()
     {
         var userId = _currentUserAccessor.RequireUserId();
+        var downloadedEbooks = await _bookDownloadEventService.GetDistinctDownloadedEbooksAsync(userId);
         return new MyEbookDownloadsSummaryVM
         {
-            BooksDownloaded = await _bookDownloadEventService.GetDistinctDownloadedBooksCountAsync(userId)
+            BooksDownloaded = await _bookDownloadEventService.GetDistinctDownloadedBooksCountAsync(userId),
+            Items = downloadedEbooks.Select(book => new MyDownloadedEbookVM
+            {
+                Id = book.Id,
+                Title = book.Title,
+                Author = book.Author,
+                Slug = book.Slug,
+                ImageSlug = book.ImageSlug,
+                ImageVersion = book.ImageVersion
+            }).ToList()
         };
     }
 
