@@ -219,8 +219,8 @@ public class EmailTemplateTests
         var vm = new
         {
             Name = "Maria",
-            EbookCountMessage = "Esta semana chegaram 5 livros digitais.",
-            EbookListHtml = "<tr><td>Memórias Póstumas de Brás Cubas</td></tr>",
+            EbookCountMessage = "Há 5 livros digitais novos nas categorias que você acompanha.",
+            EbookListHtml = "<table><tr><td>Memórias Póstumas de Brás Cubas</td></tr></table>",
             AdditionalEbooksMessage = "<p>Tem mais títulos esperando por você.</p>",
             FrontendUrl = "https://www.sharebook.com.br",
             UnsubscribeUrl = "https://www.sharebook.com.br/unsubscribe/token"
@@ -228,17 +228,17 @@ public class EmailTemplateTests
 
         var result = await emailTemplate.GenerateHtmlFromTemplateAsync("EbooksWeeklyDigestTemplate", vm);
 
-        Assert.Contains("<title>Novos livros digitais para ler esta semana</title>", result);
-        Assert.Contains("<h2>Novos livros digitais para ler esta semana</h2>", result);
+        Assert.Contains("<title>Leituras novas na biblioteca digital</title>", result);
+        Assert.Contains("Leituras novas para você", result);
+        Assert.Contains("Sharebook · livros digitais", result);
         Assert.Contains("Olá, Maria.", result);
-        Assert.Contains("A biblioteca digital do Sharebook ganhou novidades esta semana.", result);
-        Assert.Contains("Esta semana chegaram 5 livros digitais.", result);
-        Assert.Contains("Escolha um título, abra a página e comece a leitura quando quiser.", result);
-        Assert.Contains("<tr><td>Memórias Póstumas de Brás Cubas</td></tr>", result);
+        Assert.Contains("Há 5 livros digitais novos nas categorias que você acompanha.", result);
+        Assert.Contains("Escolha um título e comece a leitura quando quiser.", result);
+        Assert.Contains("<table><tr><td>Memórias Póstumas de Brás Cubas</td></tr></table>", result);
         Assert.Contains("<p>Tem mais títulos esperando por você.</p>", result);
-        Assert.Contains("href=\"https://www.sharebook.com.br/livros-digitais/novidades\" class=\"button\"", result);
-        Assert.Contains("Ver novidades digitais", result);
-        Assert.DoesNotContain("Livros digitais novos esta semana", result);
+        Assert.Contains("href=\"https://www.sharebook.com.br/livros-digitais/novidades\" class=\"catalog-link\"", result);
+        Assert.Contains("Ver toda a biblioteca digital", result);
+        Assert.DoesNotContain("Ver novidades digitais", result);
     }
 
     [Fact]

@@ -59,8 +59,13 @@ public class NewEbookWeeklyDigestTests
         upload.Setup(service => service.GetImageUrl(It.IsAny<string>(), "Books", It.IsAny<int>())).Returns("https://images.example/capa.jpg");
         var template = new Mock<IEmailTemplate>();
         var upcomingHtml = new List<string>();
+        var ebookHtml = new List<string>();
         template.Setup(service => service.GenerateHtmlFromTemplateAsync("EbooksWeeklyDigestTemplate", It.IsAny<object>()))
-            .Callback<string, object>((_, model) => upcomingHtml.Add((string)model.GetType().GetProperty("UpcomingEbooksSectionHtml")!.GetValue(model)!))
+            .Callback<string, object>((_, model) =>
+            {
+                upcomingHtml.Add((string)model.GetType().GetProperty("UpcomingEbooksSectionHtml")!.GetValue(model)!);
+                ebookHtml.Add((string)model.GetType().GetProperty("EbookListHtml")!.GetValue(model)!);
+            })
             .ReturnsAsync("<html></html>");
 
         var result = await CreateJob(context, books.Object, users.Object, upload.Object, template.Object).WorkAsync();
@@ -73,6 +78,9 @@ public class NewEbookWeeklyDigestTests
         Assert.Contains("Disponível em", upcomingHtml[0]);
         Assert.Contains("Quero ser avisado", upcomingHtml[0]);
         Assert.DoesNotContain("Ver livro digital", upcomingHtml[0]);
+        Assert.Single(ebookHtml);
+        Assert.Contains("capa.jpg", ebookHtml[0]);
+        Assert.Contains("Ler agora", ebookHtml[0]);
     }
 
     private static NewEbookWeeklyDigest CreateJob(

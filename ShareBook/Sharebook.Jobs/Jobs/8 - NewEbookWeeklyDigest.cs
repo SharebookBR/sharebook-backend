@@ -183,7 +183,7 @@ public class NewEbookWeeklyDigest : GenericJob, IJob
             var selectedEbooks = SelectEbooksForDigest(entry.Ebooks);
             var additionalEbooksCount = Math.Max(0, entry.Ebooks.Count - selectedEbooks.Count);
             var additionalEbooksMessage = additionalEbooksCount > 0
-                ? $@"<p style=""font-size:16px;color:#757575;margin:24px 0 0;"">Além destes, chegaram mais {additionalEbooksCount} livros digitais esta semana. <a href=""{frontendUrl}/livros-digitais/novidades"" target=""_blank"" style=""color:#009FC7;font-weight:bold;text-decoration:none;"">Ver todos no site.</a></p>"
+                ? $@"<p style=""font-size:15px;line-height:1.55;color:#666;margin:22px 0 0;"">Além destes, chegou mais {additionalEbooksCount} {FormatEbookNoun(additionalEbooksCount)} para você ler. <a href=""{WebUtility.HtmlEncode(frontendUrl)}/livros-digitais/novidades"" target=""_blank"" style=""color:#009FC7;font-weight:bold;text-decoration:none;"">Ver todos na biblioteca digital.</a></p>"
                 : string.Empty;
 
             var ebookListHtml = BuildEbookListHtml(selectedEbooks, frontendUrl);
@@ -193,8 +193,8 @@ public class NewEbookWeeklyDigest : GenericJob, IJob
 
             var ebookCount = selectedEbooks.Count;
             var ebookCountMsg = ebookCount == 1
-                ? "Há 1 livro digital novo para você esta semana."
-                : $"Há {ebookCount} livros digitais novos para você esta semana.";
+                ? "Um livro digital novo já está disponível nas categorias que você acompanha."
+                : $"Há {ebookCount} livros digitais novos nas categorias que você acompanha.";
 
             var vm = new
             {
@@ -212,7 +212,9 @@ public class NewEbookWeeklyDigest : GenericJob, IJob
 
             var mailBody = new MailSenderbody
             {
-                Subject = "Novos livros digitais esta semana",
+                Subject = ebookCount == 1
+                    ? $"{selectedEbooks[0].Title} já está disponível para ler"
+                    : $"{ebookCount} livros digitais novos para ler",
                 BodyHTML = bodyHtml,
                 Destinations = new List<Destination>
                 {
@@ -303,22 +305,26 @@ public class NewEbookWeeklyDigest : GenericJob, IJob
         return selected;
     }
 
-    private static string BuildEbookListHtml(List<Book> ebooks, string frontendUrl)
+    private static string FormatEbookNoun(int count)
+        => count == 1 ? "livro digital" : "livros digitais";
+
+    private string BuildEbookListHtml(List<Book> ebooks, string frontendUrl)
     {
         var sb = new StringBuilder();
-        for (int i = 0; i < ebooks.Count; i++)
+        foreach (var ebook in ebooks)
         {
-            var ebook = ebooks[i];
-            var borderBottom = i < ebooks.Count - 1 ? "border-bottom:1px solid #f0f0f0;" : "";
-            sb.Append($@"<tr style=""{borderBottom}"">
-                <td style=""padding:14px 0;vertical-align:middle;"">
-                    <a href=""{frontendUrl}/livros/{ebook.Slug}"" style=""color:#009FC7;font-weight:bold;text-decoration:none;font-size:16px;"">{ebook.Title}</a><br>
-                    <span style=""color:#aaa;font-size:14px;"">{ebook.Author}</span>
-                </td>
-                <td style=""padding:14px 0;vertical-align:middle;text-align:right;white-space:nowrap;"">
-                    <a href=""{frontendUrl}/livros/{ebook.Slug}"" style=""background-color:#009FC7;color:white;text-decoration:none;font-size:14px;font-weight:bold;padding:8px 16px;border-radius:3px;display:inline-block;"">Ver livro digital</a>
-                </td>
-            </tr>");
+            var ebookUrl = $"{frontendUrl}/livros/{Uri.EscapeDataString(ebook.Slug ?? string.Empty)}";
+            var encodedEbookUrl = WebUtility.HtmlEncode(ebookUrl);
+            var title = WebUtility.HtmlEncode(ebook.Title);
+            var author = WebUtility.HtmlEncode(ebook.Author);
+            var coverUrl = _uploadService.GetImageUrl(ebook.ImageSlug ?? string.Empty, "Books", ebook.ImageVersion);
+            var coverAlt = WebUtility.HtmlEncode($"Capa de {ebook.Title}");
+            var encodedCoverUrl = WebUtility.HtmlEncode(coverUrl);
+            var coverHtml = string.IsNullOrWhiteSpace(coverUrl)
+                ? string.Empty
+                : $@"<td width=""84"" style=""width:84px;padding:0 16px 0 0;vertical-align:top;""><a href=""{encodedEbookUrl}"" target=""_blank"" style=""text-decoration:none;""><img src=""{encodedCoverUrl}"" alt=""{coverAlt}"" width=""68"" style=""display:block;width:68px;height:auto;border:0;border-radius:4px;box-shadow:0 4px 10px rgba(0,0,0,0.16);"" /></a></td>";
+
+            sb.Append($@"<table role=""presentation"" width=""100%"" cellpadding=""0"" cellspacing=""0"" border=""0"" style=""width:100%;margin:0 0 16px;background-color:#f7f9fa;border:1px solid #e2e8eb;border-radius:8px;""><tr><td style=""padding:14px;""><table role=""presentation"" width=""100%"" cellpadding=""0"" cellspacing=""0"" border=""0""><tr>{coverHtml}<td style=""vertical-align:top;""><a href=""{encodedEbookUrl}"" target=""_blank"" style=""color:#1f2933;font-size:17px;line-height:1.3;font-weight:bold;text-decoration:none;"">{title}</a><div style=""font-size:14px;line-height:1.45;color:#68737d;margin-top:3px;"">{author}</div><div style=""margin-top:12px;""><a href=""{encodedEbookUrl}"" target=""_blank"" style=""display:inline-block;background-color:#009FC7;color:#ffffff;font-size:14px;line-height:1;font-weight:bold;text-decoration:none;padding:10px 13px;border-radius:4px;"">Ler agora</a></div></td></tr></table></td></tr></table>");
         }
         return sb.ToString();
     }
