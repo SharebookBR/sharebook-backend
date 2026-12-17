@@ -654,6 +654,17 @@ public class BookController(IBookService bookService,
         };
     }
 
+    [Authorize("Bearer")]
+    [HttpGet("MyDownloadsSummary")]
+    public async Task<MyEbookDownloadsSummaryVM> MyDownloadsSummaryAsync()
+    {
+        var userId = _currentUserAccessor.RequireUserId();
+        return new MyEbookDownloadsSummaryVM
+        {
+            BooksDownloaded = await _bookDownloadEventService.GetDistinctDownloadedBooksCountAsync(userId)
+        };
+    }
+
     #endregion Solicitações
 
     #region Minhas doações

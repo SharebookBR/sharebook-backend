@@ -33,6 +33,16 @@ public class BookDownloadEventService(
         });
     }
 
+    public Task<int> GetDistinctDownloadedBooksCountAsync(Guid userId)
+    {
+        return _downloadEventRepository.Get()
+            .AsNoTracking()
+            .Where(download => download.UserId == userId)
+            .Select(download => download.BookId)
+            .Distinct()
+            .CountAsync();
+    }
+
     public async Task<List<HomeShowcaseBookDTO>> GetTopDownloadedEbooksAsync(int days, int limit)
     {
         var take = limit <= 0 ? 15 : limit;
