@@ -27,7 +27,9 @@ public class MyBookRequestMappingTests
             {
                 Title = "Livro compartilhado",
                 Status = BookStatus.Received,
-                TrackingNumber = "private-tracking-code"
+                TrackingNumber = "private-tracking-code",
+                ImageSlug = "livro-compartilhado.jpg",
+                ImageVersion = 3
             }
         };
         request.UpdateBookUser(DonationStatus.DonatedExtra, "Entrega comunitária");
@@ -37,5 +39,7 @@ public class MyBookRequestMappingTests
         Assert.Equal(DonationStatus.DonatedExtra.ToString(), result.Status);
         Assert.Equal(string.Empty, result.BookStatus);
         Assert.Null(result.TrackingNumber);
+        Assert.Equal("livro-compartilhado.jpg", result.ImageSlug);
+        Assert.Equal(3, result.ImageVersion);
     }
 }

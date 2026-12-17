@@ -84,7 +84,9 @@ public class DomainToViewModelMappingProfile : global::AutoMapper.Profile
             .ForMember(dest => dest.BookStatus, opt => opt.MapFrom(src => src.Status == DonationStatus.DonatedExtra ? string.Empty : src.Book.Status.ToString()))
             .ForMember(dest => dest.TrackingNumber, opt => opt.MapFrom(src => src.Status == DonationStatus.Donated ? src.Book.TrackingNumber : null))
             .ForMember(dest => dest.BookId, opt => opt.MapFrom(src => src.BookId))
-            .ForMember(dest => dest.Slug, opt => opt.MapFrom(src => src.Book.Slug));
+            .ForMember(dest => dest.Slug, opt => opt.MapFrom(src => src.Book.Slug))
+            .ForMember(dest => dest.ImageSlug, opt => opt.MapFrom(src => src.Book.ImageSlug))
+            .ForMember(dest => dest.ImageVersion, opt => opt.MapFrom(src => src.Book.ImageVersion));
 
         #endregion [ Book ]
 

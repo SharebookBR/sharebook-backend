@@ -22,4 +22,8 @@ public class MyBookRequestVM
     public Guid BookId { get; set; }
 
     public string? Slug { get; set; }
+
+    public string? ImageSlug { get; set; }
+
+    public int ImageVersion { get; set; }
 }
