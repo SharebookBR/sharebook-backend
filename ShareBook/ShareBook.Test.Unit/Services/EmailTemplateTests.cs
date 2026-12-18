@@ -75,6 +75,9 @@ public class EmailTemplateTests
         Assert.Contains("<span class=\"email-confirmation-code__value\">001234</span>", result);
         Assert.DoesNotContain("0 0 1 2 3 4", result);
         Assert.Contains("letter-spacing:0.22em", result);
+        Assert.Contains("border-top:1px dotted #cbd5e1", result);
+        Assert.Contains("Fechou a tela de confirmação?", result);
+        Assert.Contains("Use o botão abaixo para confirmar sua conta sem digitar o código.", result);
         Assert.Contains("href=\"https://www.sharebook.com.br/confirmar-email#token=test-token\"", result);
         Assert.Contains("Confirmar minha conta", result);
         Assert.Contains("Se você pedir um novo código, este código e este botão deixam de valer.", result);

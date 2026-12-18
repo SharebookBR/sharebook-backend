@@ -15,6 +15,8 @@
             .email-confirmation__body, .email-confirmation__footer { color: #e5e7eb !important; }
             .email-confirmation__intro, .email-confirmation__secondary, .email-confirmation__footer { color: #d1d5db !important; }
             .email-confirmation__code { background-color: #082f49 !important; border-color: #38bdf8 !important; color: #f8fafc !important; }
+            .email-confirmation__divider { border-color: #4b5563 !important; }
+            .email-confirmation__return-title { color: #f8fafc !important; }
             .email-confirmation__button { background-color: #38bdf8 !important; color: #082f49 !important; }
             .email-confirmation__details { background-color: #422006 !important; border-color: #fbbf24 !important; color: #fef3c7 !important; }
             .email-confirmation__footer { background-color: #111827 !important; border-color: #374151 !important; }
@@ -31,7 +33,9 @@
             <p class="email-confirmation__intro" style="font-size:20px;color:#273444;margin:0 0 18px;">Olá, {User.FirstName}.</p>
             <p class="email-confirmation__intro" style="margin:0 0 18px;color:#3f4d5a;">Use este código para confirmar seu e-mail no Sharebook:</p>
             <p class="email-confirmation__code" style="display:inline-block;margin:0;font-size:34px;font-variant-numeric:tabular-nums;font-weight:bold;letter-spacing:0.22em;line-height:1;color:#075985;background:#e0f2fe;border:2px solid #7dd3fc;border-radius:8px;padding:16px 16px 16px 22px;"><span class="email-confirmation-code__value">{EmailConfirmationCode}</span></p>
-            <p class="email-confirmation__secondary" style="margin:26px 0 18px;color:#3f4d5a;">Ainda está na tela de confirmação? Copie e digite o código. Já saiu dela? Use o botão para voltar e confirmar sua conta.</p>
+            <div class="email-confirmation__divider" role="presentation" style="border-top:1px dotted #cbd5e1;margin:30px auto;width:72%;"></div>
+            <h2 class="email-confirmation__return-title" style="margin:28px 0 8px;font-size:20px;line-height:1.3;color:#273444;">Fechou a tela de confirmação?</h2>
+            <p class="email-confirmation__secondary" style="margin:0 0 18px;color:#3f4d5a;">Não tem problema. Use o botão abaixo para confirmar sua conta sem digitar o código.</p>
             <p style="margin:0 0 24px;"><a class="email-confirmation__button" href="{EmailConfirmationLink}" style="display:inline-block;background:#29abe2;color:#fff;text-decoration:none;font-weight:bold;border-radius:6px;padding:14px 24px;">Confirmar minha conta</a></p>
             <p class="email-confirmation__details" style="margin:0;color:#856404;background:#fff3cd;border:1px solid #ffeaa7;border-radius:8px;padding:16px;"><strong>O código e o botão valem por 24 horas e funcionam uma única vez.</strong><br>Se você pedir um novo código, este código e este botão deixam de valer.</p>
             <p class="email-confirmation__secondary" style="margin:30px 0 0;color:#3f4d5a;">Se você não criou uma conta no Sharebook, ignore este e-mail.</p>
