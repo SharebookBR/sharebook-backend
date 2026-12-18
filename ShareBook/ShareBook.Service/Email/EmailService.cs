@@ -167,8 +167,10 @@ public class EmailService : IEmailService
 
         var message = await FormatEmailAsync(emailRecipient, nameRecipient, messageText, subject, copyAdmins);
 
-        var retryPipeline = new ResiliencePipelineBuilder()
-            .AddRetry(new RetryStrategyOptions
+        var pipelineBuilder = new ResiliencePipelineBuilder();
+        if (maxRetryAttempts > 0)
+        {
+            pipelineBuilder.AddRetry(new RetryStrategyOptions
             {
                 MaxRetryAttempts = maxRetryAttempts,
                 Delay = TimeSpan.FromSeconds(2),
@@ -182,8 +184,10 @@ public class EmailService : IEmailService
                         args.AttemptNumber + 1, emailRecipient);
                     return default;
                 }
-            })
-            .Build();
+            });
+        }
+
+        var retryPipeline = pipelineBuilder.Build();
 
         try
         {
