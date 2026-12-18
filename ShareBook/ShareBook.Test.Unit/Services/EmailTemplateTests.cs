@@ -63,6 +63,27 @@ public class EmailTemplateTests
     }
 
     [Fact]
+    public async Task VerifyEmailConfirmationTemplateKeepsTheSixDigitCodeSelectableAndTheLinkUsable()
+    {
+        var result = await emailTemplate.GenerateHtmlFromTemplateAsync("EmailConfirmationTemplate", new
+        {
+            EmailConfirmationCode = "001234",
+            EmailConfirmationLink = "https://www.sharebook.com.br/confirmar-email#token=test-token",
+            User = new { FirstName = "Maria" }
+        });
+
+        Assert.Contains("<span class=\"email-confirmation-code__value\">001234</span>", result);
+        Assert.DoesNotContain("0 0 1 2 3 4", result);
+        Assert.Contains("letter-spacing:0.22em", result);
+        Assert.Contains("href=\"https://www.sharebook.com.br/confirmar-email#token=test-token\"", result);
+        Assert.Contains("Confirmar minha conta", result);
+        Assert.Contains("Se você pedir um novo código, este código e este botão deixam de valer.", result);
+        Assert.Contains("prefers-color-scheme: dark", result);
+        Assert.DoesNotContain("{EmailConfirmationCode}", result);
+        Assert.DoesNotContain("{EmailConfirmationLink}", result);
+    }
+
+    [Fact]
     public async Task VerifyEmailNewBookInsertedParse()
     {
         var vm = new
