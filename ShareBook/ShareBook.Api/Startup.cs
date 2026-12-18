@@ -135,6 +135,13 @@ public class Startup(IConfiguration configuration)
             Configuration.GetSection("Muambator:IsActive").Value ?? string.Empty);
 
         services.AddMemoryCache();
+        services.AddSingleton<ShareBook.Api.Engineering.EngineeringTelemetry>();
+        services.AddHttpClient("engineering-telemetry", client =>
+            {
+            client.Timeout = TimeSpan.FromSeconds(5);
+            client.MaxResponseContentBufferSize = 2 * 1024 * 1024;
+        })
+            .ConfigurePrimaryHttpMessageHandler(() => new System.Net.Http.HttpClientHandler { AllowAutoRedirect = false });
     }
 
     public void Configure(IApplicationBuilder app, IWebHostEnvironment env)

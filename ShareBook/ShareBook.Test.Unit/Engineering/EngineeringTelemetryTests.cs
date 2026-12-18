@@ -1,0 +1,113 @@
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using ShareBook.Api.Engineering;
+using Xunit;
+
+namespace ShareBook.Test.Unit.Engineering;
+
+public class EngineeringTelemetryTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 18, 17, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public async Task Missing_config_does_not_report_zero_or_healthy()
+    {
+        using var handler = new SourceHandler(_ => throw new InvalidOperationException("No fetch expected"));
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var result = await Create(handler, cache, false).ReadAsync(24, CancellationToken.None);
+        Assert.Null(result.Api.Data);
+        Assert.Equal("noData", result.Api.State);
+        Assert.All(result.Dependencies, dependency => Assert.Equal("noData", dependency.State));
+        Assert.Equal("ok", result.Database.State);
+    }
+
+    [Fact]
+    public async Task Aggregates_Loki_and_keeps_unavailable_and_stale_signals_independent()
+    {
+        using var handler = new SourceHandler(request => request.RequestUri.AbsolutePath switch
+        {
+            "/loki/api/v1/query" => Response("""
+                {"status":"success","data":{"result":[
+                  {"metric":{"code":"200"},"value":[1797613200,"90"]},
+                  {"metric":{"code":"500"},"value":[1797613200,"8"]},
+                  {"metric":{"code":"429"},"value":[1797613200,"2"]}
+                ]}}
+                """),
+            "/api/cpu/history" => Response("""[{"time":"1797611400000","percent":"42.50"}]"""),
+            "/api/memory/history" => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable),
+            _ => throw new InvalidOperationException("Unexpected request")
+        });
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var sut = Create(handler, cache, true);
+        var result = await sut.ReadAsync(1, CancellationToken.None);
+        Assert.Equal(new ApiTraffic(100, 8, 2), result.Api.Data);
+        Assert.Equal("stale", result.Cpu.State);
+        Assert.Equal(42.5, Assert.Single(result.Cpu.Data).Value);
+        Assert.Equal("unavailable", result.Memory.State);
+        Assert.Same(result, await sut.ReadAsync(1, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Empty_successful_log_query_is_no_data_not_zero_errors()
+    {
+        using var handler = new SourceHandler(_ => Response("""{"status":"success","data":{"result":[]}}"""));
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var result = await Create(handler, cache, true, sentinel: false).ReadAsync(24, CancellationToken.None);
+        Assert.Null(result.Api.Data);
+        Assert.Equal("noData", result.Api.State);
+    }
+
+    private static EngineeringTelemetry Create(SourceHandler handler, MemoryCache cache, bool configured,
+        bool sentinel = true)
+    {
+        var values = new Dictionary<string, string>();
+        if (configured)
+        {
+            values["EngineeringDashboard:Loki:BaseUrl"] = "https://loki.example.test/";
+            values["EngineeringDashboard:Loki:ReadUser"] = "sample";
+            values["EngineeringDashboard:Loki:ReadToken"] = "example-only";
+        }
+        if (configured && sentinel)
+        {
+            values["EngineeringDashboard:Sentinel:BaseUrl"] = "http://sentinel.example.test/";
+            values["EngineeringDashboard:Sentinel:ReadToken"] = "example-only";
+        }
+        return new EngineeringTelemetry(new SourceFactory(handler),
+            new ConfigurationBuilder().AddInMemoryCollection(values).Build(), new DbService(),
+            new FixedTime(), cache);
+    }
+
+    private static HttpResponseMessage Response(string text) => new(HttpStatusCode.OK) { Content = new StringContent(text) };
+
+    private sealed class FixedTime : TimeProvider { public override DateTimeOffset GetUtcNow() => Now; }
+
+    private sealed class SourceHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            => Task.FromResult(respond(request));
+    }
+
+    private sealed class SourceFactory(HttpMessageHandler handler) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
+    }
+
+    private sealed class DbService : HealthCheckService
+    {
+        public override Task<HealthReport> CheckHealthAsync(Func<HealthCheckRegistration, bool> predicate,
+            CancellationToken ct = default)
+        {
+            var entry = new HealthReportEntry(HealthStatus.Healthy, null, TimeSpan.FromMilliseconds(4), null,
+                new Dictionary<string, object>());
+            return Task.FromResult(new HealthReport(new Dictionary<string, HealthReportEntry> { ["npgsql"] = entry },
+                TimeSpan.FromMilliseconds(4)));
+        }
+    }
+}
