@@ -10,12 +10,14 @@ Configure somente os segredos de leitura já aprovados, no ambiente do backend, 
 |---|---|---|
 | `EngineeringDashboard__Loki__` | `BaseUrl`, `ReadUser`, `ReadToken` | URL de leitura do Loki, sem sufixo de query. Consulta agrega os eventos HTTP concluídos. |
 | `EngineeringDashboard__Sentinel__` | `BaseUrl`, `ReadToken` | URL interna já alcançável pela API e credencial aprovada. Usa somente os endpoints de histórico do host. Não publique porta, não monte Docker socket, nem reutilize token de administração sem aprovação. |
-| `EngineeringDashboard__Prometheus__` | `BaseUrl`, `ReadUser`, `ReadToken` | URL de leitura Prometheus/Mimir que termina antes de `api/v1/query` (em algumas instâncias inclui `/prometheus`). Opcional. |
-| `EngineeringDashboard__Prometheus__Queries__` | `ApiP95Milliseconds`, `S3`, `Sqs`, `Smtp`, `Tracking` | Defina somente consultas de séries verificadas. Uma série por consulta; p95 em ms e estado binário (1 saudável, 0 falha), com janela de frescor na consulta. `{hours}` é substituído pelo período permitido. |
+| `EngineeringDashboard__Prometheus__` | `BaseUrl`, `ReadUser`, `ReadToken` | URL de leitura Prometheus/Mimir que termina antes de `api/v1/query` (em algumas instâncias inclui `/prometheus`). Habilita a telemetria da aba API: p50/p95/p99, série de tráfego/erros, rotas e runtime do processo. |
+| `EngineeringDashboard__Prometheus__Queries__` | `ApiP95Milliseconds`, `S3`, `Sqs`, `Smtp`, `Tracking` | Sinais opcionais fora da aba API. Defina somente consultas de séries verificadas. Uma série por consulta; p95 em ms e estado binário (1 saudável, 0 falha), com janela de frescor na consulta. `{hours}` é substituído pelo período permitido. |
 
 Continuidade é opcional: `LastBackupUnixSeconds` e `LastRestoreUnixSeconds` só recebem séries que comprovem upload e restauração, respectivamente. Não use a data de execução do job como prova de restauração.
 
-Nenhuma configuração significa **Sem dados**; falha de acesso significa **Consulta indisponível**.
+Nenhuma configuração significa **Sem dados**; falha de acesso significa **Consulta indisponível**. A aba API
+filtra por padrão rotas internas (`api/Operations/*` e `*JobExecutor*`) da experiência percebida, mas as
+mantém disponíveis no diagnóstico para não escondê-las.
 Loki mede o que chegou ao log de conclusão, não disponibilidade externa. O check do Postgres usa
 a própria configuração da API e mede conectividade, não pool, locks ou latência de queries.
 A API limita janelas, duração e tamanho de respostas e guarda o resultado por 45 segundos.

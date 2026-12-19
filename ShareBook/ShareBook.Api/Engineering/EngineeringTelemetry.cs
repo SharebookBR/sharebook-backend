@@ -11,17 +11,30 @@ namespace ShareBook.Api.Engineering;
 public sealed record Signal<T>(string State, string Source, DateTimeOffset CheckedAt, T? Data) where T : class;
 public sealed record ApiTraffic(long Requests, long ServerErrors, long RateLimited);
 public sealed record NumericMetric(double Value);
+public sealed record ApiLatency(double? P50Milliseconds, double? P95Milliseconds, double? P99Milliseconds);
+public sealed record ApiRuntime(double? CpuCores, double? WorkingSetBytes, double? AllocationBytesPerSecond);
+public sealed record ApiTrendPoint(DateTimeOffset At, double RequestsPerSecond, double? P95Milliseconds,
+    double ServerErrorsPerSecond, double RateLimitedPerSecond);
+public sealed record ApiRouteMetric(string Route, double Requests, double? P95Milliseconds,
+    double ServerErrors, bool IsInternal);
+public sealed record LabeledMetric(string Label, double Value);
+public sealed record ApiExperience(Signal<ApiLatency> Latency, Signal<ApiRuntime> Runtime,
+    Signal<IReadOnlyList<ApiTrendPoint>> Trend, Signal<IReadOnlyList<ApiRouteMetric>> Routes);
 public sealed record DbCheck(string Status, double DurationMs);
 public sealed record MetricPoint(DateTimeOffset At, double Value);
 public sealed record DependencySignal(string Name, string Impact, string State, string Source, DateTimeOffset CheckedAt);
 public sealed record EngineeringSnapshot(DateTimeOffset From, DateTimeOffset To,
     Signal<ApiTraffic> Api, Signal<NumericMetric> Latency, Signal<DbCheck> Database,
     Signal<IReadOnlyList<MetricPoint>> Cpu, Signal<IReadOnlyList<MetricPoint>> Memory,
-    IReadOnlyList<DependencySignal> Dependencies, Signal<NumericMetric> LastBackup, Signal<NumericMetric> LastRestore);
+    IReadOnlyList<DependencySignal> Dependencies, Signal<NumericMetric> LastBackup, Signal<NumericMetric> LastRestore,
+    ApiExperience ApiExperience);
 
 public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfiguration configuration,
     HealthCheckService healthChecks, TimeProvider timeProvider, IMemoryCache cache)
 {
+    private const string PrometheusSource = "Grafana Prometheus";
+    private const string ProductRouteSelector = "service_name=\"sharebook-api\",http_route!~\"api/Operations/.*|.*JobExecutor.*\"";
+    private const string AllApiSelector = "service_name=\"sharebook-api\"";
     private static readonly (string Key, string Name, string Impact)[] Dependencies =
     [
         ("S3", "S3 / PDFs", "Leitura de arquivos"),
@@ -48,6 +61,7 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
             var db = ReadDb(to, ct);
             var cpu = ReadHost("cpu", "percent", 1, from, to, step, ct);
             var memory = ReadHost("memory", "available", 1d / (1024 * 1024 * 1024), from, to, step, ct);
+            var apiExperience = ReadApiExperience(hours, from, to, ct);
             var latency = ReadProm("ApiP95Milliseconds", hours, to, ct);
             var backup = ReadProm("LastBackupUnixSeconds", hours, to, ct);
             var restore = ReadProm("LastRestoreUnixSeconds", hours, to, ct);
@@ -57,9 +71,9 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
                 var state = reading.Data?.Value switch { 1 => "ok", 0 => "unhealthy", null => reading.State, _ => "noData" };
                 return new DependencySignal(d.Name, d.Impact, state, reading.Source, reading.CheckedAt);
             }));
-            await Task.WhenAll(api, db, cpu, memory, latency, dependencies, backup, restore);
+            await Task.WhenAll(api, db, cpu, memory, apiExperience, latency, dependencies, backup, restore);
             var snapshot = new EngineeringSnapshot(from, to, await api, await latency, await db,
-                await cpu, await memory, await dependencies, await backup, await restore);
+                await cpu, await memory, await dependencies, await backup, await restore, await apiExperience);
             cache.Set(key, snapshot, TimeSpan.FromSeconds(45));
             return snapshot;
         }
@@ -68,18 +82,101 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
 
     private async Task<Signal<NumericMetric>> ReadProm(string metric, int hours, DateTimeOffset to, CancellationToken ct)
     {
-        const string source = "Grafana Prometheus";
-        var user = configuration["EngineeringDashboard:Prometheus:ReadUser"];
-        var token = configuration["EngineeringDashboard:Prometheus:ReadToken"];
         var query = configuration[$"EngineeringDashboard:Prometheus:Queries:{metric}"];
-        if (string.IsNullOrWhiteSpace(user) || string.IsNullOrWhiteSpace(token) ||
-            string.IsNullOrWhiteSpace(query) || !TryBase("Prometheus", out var url))
-            return new("noData", source, to, null);
+        if (string.IsNullOrWhiteSpace(query)) return new("noData", PrometheusSource, to, null);
         query = query.Replace("{hours}", hours.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        return await QueryPromScalar(query, to, ct);
+    }
+
+    private async Task<ApiExperience> ReadApiExperience(int hours, DateTimeOffset from, DateTimeOffset to,
+        CancellationToken ct)
+    {
+        if (!TryPrometheus(out _, out _))
+            return new(NoApiLatency(to), NoApiRuntime(to), NoApiTrend(to), NoApiRoutes(to));
+
+        var latency = ReadApiLatency(to, ct);
+        var runtime = ReadApiRuntime(to, ct);
+        var trend = ReadApiTrend(from, to, hours, ct);
+        var routes = ReadApiRoutes(hours, to, ct);
+        await Task.WhenAll(latency, runtime, trend, routes);
+        return new(await latency, await runtime, await trend, await routes);
+    }
+
+    private async Task<Signal<ApiLatency>> ReadApiLatency(DateTimeOffset to, CancellationToken ct)
+    {
+        var p50 = QueryPromScalar(LatencyQuery(.50), to, ct);
+        var p95 = QueryPromScalar(LatencyQuery(.95), to, ct);
+        var p99 = QueryPromScalar(LatencyQuery(.99), to, ct);
+        await Task.WhenAll(p50, p95, p99);
+        var readings = new[] { await p50, await p95, await p99 };
+        var value = new ApiLatency((await p50).Data?.Value, (await p95).Data?.Value, (await p99).Data?.Value);
+        return SignalFrom(readings.Select(x => x.State), to, value, value.P95Milliseconds.HasValue);
+    }
+
+    private async Task<Signal<ApiRuntime>> ReadApiRuntime(DateTimeOffset to, CancellationToken ct)
+    {
+        var cpu = QueryPromScalar($"sum(rate(dotnet_process_cpu_time_seconds_total{{{AllApiSelector}}}[5m]))", to, ct);
+        var memory = QueryPromScalar($"max(dotnet_process_memory_working_set_bytes{{{AllApiSelector}}})", to, ct);
+        var allocation = QueryPromScalar($"sum(rate(dotnet_gc_heap_allocated_bytes_total{{{AllApiSelector}}}[5m]))", to, ct);
+        await Task.WhenAll(cpu, memory, allocation);
+        var readings = new[] { await cpu, await memory, await allocation };
+        var value = new ApiRuntime((await cpu).Data?.Value, (await memory).Data?.Value,
+            (await allocation).Data?.Value);
+        return SignalFrom(readings.Select(x => x.State), to, value, value.WorkingSetBytes.HasValue || value.CpuCores.HasValue);
+    }
+
+    private async Task<Signal<IReadOnlyList<ApiTrendPoint>>> ReadApiTrend(DateTimeOffset from, DateTimeOffset to,
+        int hours, CancellationToken ct)
+    {
+        var stepSeconds = hours switch { 1 => 60, 24 => 300, _ => 1800 };
+        var requests = QueryPromRange($"sum(rate(http_server_request_duration_seconds_count{{{ProductRouteSelector}}}[5m]))", from, to, stepSeconds, ct);
+        var latency = QueryPromRange(LatencyQuery(.95), from, to, stepSeconds, ct);
+        var errors = QueryPromRange($"sum(rate(http_server_request_duration_seconds_count{{{ProductRouteSelector},http_response_status_code=~\"5..\"}}[5m])) or vector(0)", from, to, stepSeconds, ct);
+        var limited = QueryPromRange($"sum(rate(http_server_request_duration_seconds_count{{{ProductRouteSelector},http_response_status_code=\"429\"}}[5m])) or vector(0)", from, to, stepSeconds, ct);
+        await Task.WhenAll(requests, latency, errors, limited);
+        var requestData = (await requests).Data;
+        if (requestData is null)
+            return SignalFrom(new[] { await requests, await latency, await errors, await limited }.Select(x => x.State), to,
+                (IReadOnlyList<ApiTrendPoint>)Array.Empty<ApiTrendPoint>(), false);
+
+        var byTime = requestData.ToDictionary(x => x.At, x => new ApiTrendPoint(x.At, x.Value, null, 0, 0));
+        ApplyTrend(byTime, (await latency).Data, (point, value) => point with { P95Milliseconds = value });
+        ApplyTrend(byTime, (await errors).Data, (point, value) => point with { ServerErrorsPerSecond = value });
+        ApplyTrend(byTime, (await limited).Data, (point, value) => point with { RateLimitedPerSecond = value });
+        var value = byTime.Values.OrderBy(x => x.At).ToList();
+        return SignalFrom(new[] { await requests, await latency, await errors, await limited }.Select(x => x.State), to,
+            (IReadOnlyList<ApiTrendPoint>)value, value.Count > 0);
+    }
+
+    private async Task<Signal<IReadOnlyList<ApiRouteMetric>>> ReadApiRoutes(int hours, DateTimeOffset to,
+        CancellationToken ct)
+    {
+        var duration = $"[{hours}h]";
+        var requests = QueryPromRows($"sum by (http_route) (increase(http_server_request_duration_seconds_count{{{AllApiSelector}}}{duration}))", to, ct);
+        var latency = QueryPromRows($"histogram_quantile(0.95, sum by (le, http_route) (rate(http_server_request_duration_seconds_bucket{{{AllApiSelector}}}[5m]))) * 1000", to, ct);
+        var errors = QueryPromRows($"sum by (http_route) (increase(http_server_request_duration_seconds_count{{{AllApiSelector},http_response_status_code=~\"5..\"}}{duration}))", to, ct);
+        await Task.WhenAll(requests, latency, errors);
+        var requestRows = (await requests).Data;
+        if (requestRows is null)
+            return SignalFrom(new[] { await requests, await latency, await errors }.Select(x => x.State), to,
+                (IReadOnlyList<ApiRouteMetric>)Array.Empty<ApiRouteMetric>(), false);
+
+        var latencyByRoute = (await latency).Data?.ToDictionary(x => x.Label, x => x.Value, StringComparer.Ordinal) ?? [];
+        var errorsByRoute = (await errors).Data?.ToDictionary(x => x.Label, x => x.Value, StringComparer.Ordinal) ?? [];
+        var value = requestRows.Where(x => !string.IsNullOrWhiteSpace(x.Label)).Select(x => new ApiRouteMetric(
+                x.Label, x.Value, latencyByRoute.TryGetValue(x.Label, out var p95) ? p95 : null,
+                errorsByRoute.GetValueOrDefault(x.Label),
+                IsInternalRoute(x.Label)))
+            .OrderBy(x => x.IsInternal).ThenByDescending(x => x.Requests).Take(16).ToList();
+        return SignalFrom(new[] { await requests, await latency, await errors }.Select(x => x.State), to,
+            (IReadOnlyList<ApiRouteMetric>)value, value.Count > 0);
+    }
+
+    private async Task<Signal<NumericMetric>> QueryPromScalar(string query, DateTimeOffset to, CancellationToken ct)
+    {
+        if (!TryPrometheus(out var url, out var auth)) return new("noData", PrometheusSource, to, null);
         var path = $"api/v1/query?query={Uri.EscapeDataString(query)}&time={to.ToUnixTimeSeconds()}";
-        var auth = new AuthenticationHeaderValue("Basic",
-            Convert.ToBase64String(Encoding.UTF8.GetBytes($"{user}:{token}")));
-        return await Fetch<NumericMetric>(url!, path, auth, source, to, root =>
+        return await Fetch<NumericMetric>(url!, path, auth!, PrometheusSource, to, root =>
         {
             if (root.GetProperty("status").GetString() != "success") throw new FormatException();
             var rows = root.GetProperty("data").GetProperty("result");
@@ -88,6 +185,91 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
                 CultureInfo.InvariantCulture, out var value) && double.IsFinite(value) && value >= 0
                 ? new(value) : null;
         }, ct);
+    }
+
+    private async Task<Signal<IReadOnlyList<MetricPoint>>> QueryPromRange(string query, DateTimeOffset from,
+        DateTimeOffset to, int stepSeconds, CancellationToken ct)
+    {
+        if (!TryPrometheus(out var url, out var auth)) return new("noData", PrometheusSource, to, null);
+        var path = $"api/v1/query_range?query={Uri.EscapeDataString(query)}&start={from.ToUnixTimeSeconds()}&end={to.ToUnixTimeSeconds()}&step={stepSeconds}";
+        return await Fetch<IReadOnlyList<MetricPoint>>(url!, path, auth!, PrometheusSource, to, root =>
+        {
+            if (root.GetProperty("status").GetString() != "success") throw new FormatException();
+            var rows = root.GetProperty("data").GetProperty("result");
+            if (rows.GetArrayLength() != 1) return null;
+            var points = new List<MetricPoint>();
+            foreach (var value in rows[0].GetProperty("values").EnumerateArray())
+            {
+                if (!double.TryParse(value[1].GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+                    || !double.IsFinite(parsed) || parsed < 0) throw new FormatException();
+                points.Add(new(DateTimeOffset.FromUnixTimeSeconds(value[0].GetInt64()), parsed));
+            }
+            return points.Count == 0 ? null : points;
+        }, ct);
+    }
+
+    private async Task<Signal<IReadOnlyList<LabeledMetric>>> QueryPromRows(string query, DateTimeOffset to,
+        CancellationToken ct)
+    {
+        if (!TryPrometheus(out var url, out var auth)) return new("noData", PrometheusSource, to, null);
+        var path = $"api/v1/query?query={Uri.EscapeDataString(query)}&time={to.ToUnixTimeSeconds()}";
+        return await Fetch<IReadOnlyList<LabeledMetric>>(url!, path, auth!, PrometheusSource, to, root =>
+        {
+            if (root.GetProperty("status").GetString() != "success") throw new FormatException();
+            var values = new List<LabeledMetric>();
+            foreach (var row in root.GetProperty("data").GetProperty("result").EnumerateArray())
+            {
+                var label = row.GetProperty("metric").TryGetProperty("http_route", out var route)
+                    ? route.GetString() : null;
+                if (string.IsNullOrWhiteSpace(label)) continue;
+                if (!double.TryParse(row.GetProperty("value")[1].GetString(), NumberStyles.Float,
+                        CultureInfo.InvariantCulture, out var value) || !double.IsFinite(value) || value < 0)
+                    throw new FormatException();
+                values.Add(new(label, value));
+            }
+            return values.Count == 0 ? null : values;
+        }, ct);
+    }
+
+    private static string LatencyQuery(double quantile) =>
+        $"histogram_quantile({quantile.ToString(CultureInfo.InvariantCulture)}, sum by (le) (rate(http_server_request_duration_seconds_bucket{{{ProductRouteSelector}}}[5m]))) * 1000";
+
+    private static void ApplyTrend(Dictionary<DateTimeOffset, ApiTrendPoint> target,
+        IReadOnlyList<MetricPoint>? values, Func<ApiTrendPoint, double, ApiTrendPoint> update)
+    {
+        foreach (var value in values ?? [])
+            if (target.TryGetValue(value.At, out var point)) target[value.At] = update(point, value.Value);
+    }
+
+    private static bool IsInternalRoute(string route) =>
+        route.StartsWith("api/Operations/", StringComparison.OrdinalIgnoreCase)
+        || route.Contains("JobExecutor", StringComparison.OrdinalIgnoreCase);
+
+    private static Signal<ApiLatency> NoApiLatency(DateTimeOffset to) => new("noData", PrometheusSource, to, null);
+    private static Signal<ApiRuntime> NoApiRuntime(DateTimeOffset to) => new("noData", PrometheusSource, to, null);
+    private static Signal<IReadOnlyList<ApiTrendPoint>> NoApiTrend(DateTimeOffset to) => new("noData", PrometheusSource, to, null);
+    private static Signal<IReadOnlyList<ApiRouteMetric>> NoApiRoutes(DateTimeOffset to) => new("noData", PrometheusSource, to, null);
+
+    private static Signal<T> SignalFrom<T>(IEnumerable<string> states, DateTimeOffset to,
+        T value, bool hasData) where T : class
+    {
+        if (hasData) return new("ok", PrometheusSource, to, value);
+        return new(states.Any(x => x == "unavailable") ? "unavailable" : "noData", PrometheusSource, to, null);
+    }
+
+    private bool TryPrometheus(out Uri? url, out AuthenticationHeaderValue? auth)
+    {
+        var user = configuration["EngineeringDashboard:Prometheus:ReadUser"];
+        var token = configuration["EngineeringDashboard:Prometheus:ReadToken"];
+        url = null;
+        if (string.IsNullOrWhiteSpace(user) || string.IsNullOrWhiteSpace(token) || !TryBase("Prometheus", out url))
+        {
+            auth = null;
+            return false;
+        }
+        auth = new AuthenticationHeaderValue("Basic",
+            Convert.ToBase64String(Encoding.UTF8.GetBytes($"{user}:{token}")));
+        return true;
     }
 
     private async Task<Signal<DbCheck>> ReadDb(DateTimeOffset to, CancellationToken ct)

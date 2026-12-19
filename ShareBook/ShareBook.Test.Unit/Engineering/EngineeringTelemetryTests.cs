@@ -64,8 +64,29 @@ public class EngineeringTelemetryTests
         Assert.Equal("noData", result.Api.State);
     }
 
+    [Fact]
+    public async Task Reads_product_api_telemetry_without_mixing_internal_routes_into_latency()
+    {
+        using var handler = new SourceHandler(request =>
+        {
+            var query = Uri.UnescapeDataString(request.RequestUri!.Query);
+            if (request.RequestUri.AbsolutePath == "/api/v1/query_range")
+                return Response("""{"status":"success","data":{"result":[{"metric":{},"values":[[1797611400,"1"],[1797611700,"2"]]}]}}""");
+            if (query.Contains("sum by (http_route)", StringComparison.Ordinal))
+                return Response("""{"status":"success","data":{"result":[{"metric":{"http_route":"api/Book/Slug/{slug}"},"value":[1797613200,"42"]},{"metric":{"http_route":"api/Operations/JobExecutor"},"value":[1797613200,"5"]}]}}""");
+            return Response("""{"status":"success","data":{"result":[{"metric":{},"value":[1797613200,"12.5"]}]}}""");
+        });
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var result = await Create(handler, cache, false, prometheus: true).ReadAsync(24, CancellationToken.None);
+
+        Assert.Equal(12.5, result.ApiExperience.Latency.Data!.P95Milliseconds);
+        Assert.Equal(2, result.ApiExperience.Trend.Data!.Count);
+        Assert.Contains(result.ApiExperience.Routes.Data!, route => route.Route == "api/Book/Slug/{slug}" && !route.IsInternal);
+        Assert.Contains(result.ApiExperience.Routes.Data!, route => route.Route == "api/Operations/JobExecutor" && route.IsInternal);
+    }
+
     private static EngineeringTelemetry Create(SourceHandler handler, MemoryCache cache, bool configured,
-        bool sentinel = true)
+        bool sentinel = true, bool prometheus = false)
     {
         var values = new Dictionary<string, string>();
         if (configured)
@@ -78,6 +99,12 @@ public class EngineeringTelemetryTests
         {
             values["EngineeringDashboard:Sentinel:BaseUrl"] = "http://sentinel.example.test/";
             values["EngineeringDashboard:Sentinel:ReadToken"] = "example-only";
+        }
+        if (prometheus)
+        {
+            values["EngineeringDashboard:Prometheus:BaseUrl"] = "https://prometheus.example.test/";
+            values["EngineeringDashboard:Prometheus:ReadUser"] = "sample";
+            values["EngineeringDashboard:Prometheus:ReadToken"] = "example-only";
         }
         return new EngineeringTelemetry(new SourceFactory(handler),
             new ConfigurationBuilder().AddInMemoryCollection(values).Build(), new DbService(),
