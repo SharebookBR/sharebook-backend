@@ -17,9 +17,16 @@ public sealed record ApiTrendPoint(DateTimeOffset At, double RequestsPerSecond, 
     double ServerErrorsPerSecond, double RateLimitedPerSecond);
 public sealed record ApiRouteMetric(string Route, double Requests, double? P95Milliseconds,
     double ServerErrors, bool IsInternal);
+public sealed record ApiHttpStatusPoint(DateTimeOffset At, double SuccessfulResponsesPerSecond,
+    double RedirectionsPerSecond, double ClientErrorsPerSecond, double ServerErrorsPerSecond);
+public sealed record ApiGc(double? Gen0CollectionsPerMinute, double? Gen1CollectionsPerMinute,
+    double? Gen2CollectionsPerMinute, double? HeapBytes, double? LargeObjectHeapBytes,
+    double? PinnedObjectHeapBytes, double? FragmentationBytes, double? CommittedBytes,
+    double? PausePercent);
 public sealed record LabeledMetric(string Label, double Value);
 public sealed record ApiExperience(Signal<ApiLatency> Latency, Signal<ApiRuntime> Runtime,
-    Signal<IReadOnlyList<ApiTrendPoint>> Trend, Signal<IReadOnlyList<ApiRouteMetric>> Routes);
+    Signal<IReadOnlyList<ApiTrendPoint>> Trend, Signal<IReadOnlyList<ApiRouteMetric>> Routes,
+    Signal<IReadOnlyList<ApiHttpStatusPoint>> HttpStatusHistory, Signal<ApiGc> Gc);
 public sealed record DbCheck(string Status, double DurationMs);
 public sealed record MetricPoint(DateTimeOffset At, double Value);
 public sealed record DependencySignal(string Name, string Impact, string State, string Source, DateTimeOffset CheckedAt);
@@ -92,14 +99,16 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
         CancellationToken ct)
     {
         if (!TryPrometheus(out _, out _))
-            return new(NoApiLatency(to), NoApiRuntime(to), NoApiTrend(to), NoApiRoutes(to));
+            return new(NoApiLatency(to), NoApiRuntime(to), NoApiTrend(to), NoApiRoutes(to), NoHttpStatusHistory(to), NoApiGc(to));
 
         var latency = ReadApiLatency(to, ct);
         var runtime = ReadApiRuntime(to, ct);
         var trend = ReadApiTrend(from, to, hours, ct);
         var routes = ReadApiRoutes(hours, to, ct);
-        await Task.WhenAll(latency, runtime, trend, routes);
-        return new(await latency, await runtime, await trend, await routes);
+        var httpStatusHistory = ReadHttpStatusHistory(from, to, hours, ct);
+        var gc = ReadApiGc(to, ct);
+        await Task.WhenAll(latency, runtime, trend, routes, httpStatusHistory, gc);
+        return new(await latency, await runtime, await trend, await routes, await httpStatusHistory, await gc);
     }
 
     private async Task<Signal<ApiLatency>> ReadApiLatency(DateTimeOffset to, CancellationToken ct)
@@ -172,6 +181,48 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
             (IReadOnlyList<ApiRouteMetric>)value, value.Count > 0);
     }
 
+    private async Task<Signal<IReadOnlyList<ApiHttpStatusPoint>>> ReadHttpStatusHistory(DateTimeOffset from,
+        DateTimeOffset to, int hours, CancellationToken ct)
+    {
+        var stepSeconds = hours switch { 1 => 60, 24 => 300, _ => 1800 };
+        Task<Signal<IReadOnlyList<MetricPoint>>> ReadStatus(string status) => QueryPromRange(
+            $"sum(rate(http_server_request_duration_seconds_count{{{ProductRouteSelector},http_response_status_code=~\"{status}\"}}[5m])) or vector(0)",
+            from, to, stepSeconds, ct);
+        var successes = ReadStatus("2..");
+        var redirections = ReadStatus("3..");
+        var clientErrors = ReadStatus("4..");
+        var serverErrors = ReadStatus("5..");
+        await Task.WhenAll(successes, redirections, clientErrors, serverErrors);
+
+        var byTime = new Dictionary<DateTimeOffset, ApiHttpStatusPoint>();
+        ApplyHttpStatusHistory(byTime, (await successes).Data, (point, value) => point with { SuccessfulResponsesPerSecond = value });
+        ApplyHttpStatusHistory(byTime, (await redirections).Data, (point, value) => point with { RedirectionsPerSecond = value });
+        ApplyHttpStatusHistory(byTime, (await clientErrors).Data, (point, value) => point with { ClientErrorsPerSecond = value });
+        ApplyHttpStatusHistory(byTime, (await serverErrors).Data, (point, value) => point with { ServerErrorsPerSecond = value });
+        var value = byTime.Values.OrderBy(x => x.At).ToList();
+        return SignalFrom(new[] { await successes, await redirections, await clientErrors, await serverErrors }.Select(x => x.State), to,
+            (IReadOnlyList<ApiHttpStatusPoint>)value, value.Count > 0);
+    }
+
+    private async Task<Signal<ApiGc>> ReadApiGc(DateTimeOffset to, CancellationToken ct)
+    {
+        var gen0 = QueryPromScalar($"sum(rate(dotnet_gc_collections_total{{{AllApiSelector},gc_heap_generation=\"gen0\"}}[5m])) * 60", to, ct);
+        var gen1 = QueryPromScalar($"sum(rate(dotnet_gc_collections_total{{{AllApiSelector},gc_heap_generation=\"gen1\"}}[5m])) * 60", to, ct);
+        var gen2 = QueryPromScalar($"sum(rate(dotnet_gc_collections_total{{{AllApiSelector},gc_heap_generation=\"gen2\"}}[5m])) * 60", to, ct);
+        var heap = QueryPromScalar($"sum(dotnet_gc_last_collection_heap_size_bytes{{{AllApiSelector}}})", to, ct);
+        var loh = QueryPromScalar($"sum(dotnet_gc_last_collection_heap_size_bytes{{{AllApiSelector},gc_heap_generation=\"loh\"}})", to, ct);
+        var poh = QueryPromScalar($"sum(dotnet_gc_last_collection_heap_size_bytes{{{AllApiSelector},gc_heap_generation=\"poh\"}})", to, ct);
+        var fragmentation = QueryPromScalar($"sum(dotnet_gc_last_collection_heap_fragmentation_size_bytes{{{AllApiSelector}}})", to, ct);
+        var committed = QueryPromScalar($"max(dotnet_gc_last_collection_memory_committed_size_bytes{{{AllApiSelector}}})", to, ct);
+        var pause = QueryPromScalar($"sum(rate(dotnet_gc_pause_time_seconds_total{{{AllApiSelector}}}[5m])) * 100", to, ct);
+        await Task.WhenAll(gen0, gen1, gen2, heap, loh, poh, fragmentation, committed, pause);
+        var readings = new[] { await gen0, await gen1, await gen2, await heap, await loh, await poh, await fragmentation, await committed, await pause };
+        var value = new ApiGc((await gen0).Data?.Value, (await gen1).Data?.Value, (await gen2).Data?.Value,
+            (await heap).Data?.Value, (await loh).Data?.Value, (await poh).Data?.Value,
+            (await fragmentation).Data?.Value, (await committed).Data?.Value, (await pause).Data?.Value);
+        return SignalFrom(readings.Select(x => x.State), to, value, value.HeapBytes.HasValue || value.CommittedBytes.HasValue);
+    }
+
     private async Task<Signal<NumericMetric>> QueryPromScalar(string query, DateTimeOffset to, CancellationToken ct)
     {
         if (!TryPrometheus(out var url, out var auth)) return new("noData", PrometheusSource, to, null);
@@ -241,6 +292,16 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
             if (target.TryGetValue(value.At, out var point)) target[value.At] = update(point, value.Value);
     }
 
+    private static void ApplyHttpStatusHistory(Dictionary<DateTimeOffset, ApiHttpStatusPoint> target,
+        IReadOnlyList<MetricPoint>? values, Func<ApiHttpStatusPoint, double, ApiHttpStatusPoint> update)
+    {
+        foreach (var value in values ?? [])
+        {
+            var point = target.GetValueOrDefault(value.At) ?? new(value.At, 0, 0, 0, 0);
+            target[value.At] = update(point, value.Value);
+        }
+    }
+
     private static bool IsInternalRoute(string route) =>
         route.StartsWith("api/Operations/", StringComparison.OrdinalIgnoreCase)
         || route.Contains("JobExecutor", StringComparison.OrdinalIgnoreCase);
@@ -249,6 +310,8 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
     private static Signal<ApiRuntime> NoApiRuntime(DateTimeOffset to) => new("noData", PrometheusSource, to, null);
     private static Signal<IReadOnlyList<ApiTrendPoint>> NoApiTrend(DateTimeOffset to) => new("noData", PrometheusSource, to, null);
     private static Signal<IReadOnlyList<ApiRouteMetric>> NoApiRoutes(DateTimeOffset to) => new("noData", PrometheusSource, to, null);
+    private static Signal<IReadOnlyList<ApiHttpStatusPoint>> NoHttpStatusHistory(DateTimeOffset to) => new("noData", PrometheusSource, to, null);
+    private static Signal<ApiGc> NoApiGc(DateTimeOffset to) => new("noData", PrometheusSource, to, null);
 
     private static Signal<T> SignalFrom<T>(IEnumerable<string> states, DateTimeOffset to,
         T value, bool hasData) where T : class

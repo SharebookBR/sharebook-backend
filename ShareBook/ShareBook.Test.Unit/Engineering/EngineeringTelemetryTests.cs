@@ -83,6 +83,8 @@ public class EngineeringTelemetryTests
         Assert.Equal(2, result.ApiExperience.Trend.Data!.Count);
         Assert.Contains(result.ApiExperience.Routes.Data!, route => route.Route == "api/Book/Slug/{slug}" && !route.IsInternal);
         Assert.Contains(result.ApiExperience.Routes.Data!, route => route.Route == "api/Operations/JobExecutor" && route.IsInternal);
+        Assert.Equal(2, result.ApiExperience.HttpStatusHistory.Data!.Count);
+        Assert.Equal(12.5, result.ApiExperience.Gc.Data!.HeapBytes);
     }
 
     private static EngineeringTelemetry Create(SourceHandler handler, MemoryCache cache, bool configured,
