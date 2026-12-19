@@ -21,4 +21,12 @@ public sealed class EngineeringController(EngineeringTelemetry telemetry) : Cont
             return BadRequest("Períodos disponíveis: 1 h, 24 h e 7 dias.");
         return Ok(await telemetry.ReadAsync(hours, ct));
     }
+
+    [HttpGet("database/statements/{queryId}")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> DatabaseStatement(string queryId, CancellationToken ct = default)
+    {
+        var statement = await telemetry.ReadDatabaseStatementAsync(queryId, ct);
+        return statement is null ? NotFound() : Ok(statement);
+    }
 }

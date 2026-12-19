@@ -2,9 +2,12 @@ using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.DependencyInjection;
+using ShareBook.Repository;
 
 namespace ShareBook.Api.Engineering;
 
@@ -30,7 +33,8 @@ public sealed record DatabaseEfficiency(double? CacheHitPercent, double? Deadloc
 public sealed record DatabaseTrendPoint(DateTimeOffset At, double? Connections,
     double? CacheHitPercent, double? SizeBytes);
 public sealed record DatabaseStatement(string QueryId, double TotalSeconds, double Calls,
-    double? AverageMilliseconds);
+    double? AverageMilliseconds, string? QueryPreview);
+public sealed record DatabaseStatementDetail(string QueryId, string Query);
 public sealed record LabeledMetric(string Label, double Value);
 public sealed record ApiExperience(Signal<ApiLatency> Latency, Signal<ApiRuntime> Runtime,
     Signal<IReadOnlyList<ApiTrendPoint>> Trend, Signal<IReadOnlyList<ApiRouteMetric>> Routes,
@@ -48,7 +52,8 @@ public sealed record EngineeringSnapshot(DateTimeOffset From, DateTimeOffset To,
     ApiExperience ApiExperience, DatabaseExperience DatabaseExperience);
 
 public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfiguration configuration,
-    HealthCheckService healthChecks, TimeProvider timeProvider, IMemoryCache cache)
+    HealthCheckService healthChecks, TimeProvider timeProvider, IMemoryCache cache,
+    IServiceScopeFactory? scopeFactory = null)
 {
     private const string PrometheusSource = "Grafana Prometheus";
     private const string ProductRouteSelector = "service_name=\"sharebook-api\",http_route!~\"api/Operations/.*|.*JobExecutor.*\"";
@@ -313,13 +318,57 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
                 (IReadOnlyList<DatabaseStatement>)Array.Empty<DatabaseStatement>(), false);
 
         var callsByQuery = (await calls).Data?.ToDictionary(x => x.Label, x => x.Value, StringComparer.Ordinal) ?? [];
-        var value = times.Where(x => !string.IsNullOrWhiteSpace(x.Label)).Select(x =>
+        var queryIds = times.Select(x => x.Label).Where(IsQueryId).Distinct(StringComparer.Ordinal).ToArray();
+        var previews = await ReadStatementQueries(queryIds, ct);
+        var value = times.Where(x => IsQueryId(x.Label)).Select(x =>
         {
             var count = callsByQuery.GetValueOrDefault(x.Label);
-            return new DatabaseStatement(x.Label, x.Value, count, count > 0 ? x.Value / count * 1000 : null);
+            return new DatabaseStatement(x.Label, x.Value, count, count > 0 ? x.Value / count * 1000 : null,
+                previews.GetValueOrDefault(x.Label) is { } query ? SqlPreview(query) : null);
         }).OrderByDescending(x => x.TotalSeconds).ToList();
         return SignalFrom(new[] { await totalTime, await calls }.Select(x => x.State), to,
             (IReadOnlyList<DatabaseStatement>)value, value.Count > 0);
+    }
+
+    public async Task<DatabaseStatementDetail?> ReadDatabaseStatementAsync(string queryId, CancellationToken ct)
+    {
+        if (!IsQueryId(queryId)) return null;
+        var queries = await ReadStatementQueries([queryId], ct);
+        return queries.GetValueOrDefault(queryId) is { } query ? new(queryId, query) : null;
+    }
+
+    private async Task<IReadOnlyDictionary<string, string>> ReadStatementQueries(IEnumerable<string> queryIds,
+        CancellationToken ct)
+    {
+        var ids = queryIds.Where(IsQueryId).Distinct(StringComparer.Ordinal).Take(10).ToArray();
+        if (ids.Length == 0 || scopeFactory is null || !IsPostgres()) return new Dictionary<string, string>();
+
+        using var scope = scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var connection = db.Database.GetDbConnection();
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        var parameters = new List<string>(ids.Length);
+        for (var index = 0; index < ids.Length; index++)
+        {
+            var name = $"@queryId{index}";
+            var parameter = command.CreateParameter();
+            parameter.ParameterName = name;
+            parameter.Value = ids[index];
+            command.Parameters.Add(parameter);
+            parameters.Add(name);
+        }
+        command.CommandText = $"""
+            SELECT queryid::text, query
+            FROM pg_stat_statements
+            WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+              AND queryid::text IN ({string.Join(", ", parameters)})
+            """;
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            if (!reader.IsDBNull(0) && !reader.IsDBNull(1)) result[reader.GetString(0)] = reader.GetString(1);
+        return result;
     }
 
     private async Task<Signal<NumericMetric>> QueryPromScalar(string query, DateTimeOffset to, CancellationToken ct)
@@ -417,6 +466,18 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
     private static bool IsInternalRoute(string route) =>
         route.StartsWith("api/Operations/", StringComparison.OrdinalIgnoreCase)
         || route.Contains("JobExecutor", StringComparison.OrdinalIgnoreCase);
+
+    private bool IsPostgres() => string.Equals(configuration["DatabaseProvider"], "postgres",
+        StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsQueryId(string? queryId) => long.TryParse(queryId, NumberStyles.Integer,
+        CultureInfo.InvariantCulture, out _);
+
+    private static string SqlPreview(string query)
+    {
+        var compact = string.Join(' ', query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return compact.Length <= 170 ? compact : $"{compact[..167]}…";
+    }
 
     private static Signal<ApiLatency> NoApiLatency(DateTimeOffset to) => new("noData", PrometheusSource, to, null);
     private static Signal<ApiRuntime> NoApiRuntime(DateTimeOffset to) => new("noData", PrometheusSource, to, null);

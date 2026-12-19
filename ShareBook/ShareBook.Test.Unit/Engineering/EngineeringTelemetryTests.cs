@@ -96,9 +96,9 @@ public class EngineeringTelemetryTests
             if (request.RequestUri.AbsolutePath == "/api/v1/query_range")
                 return Response("""{"status":"success","data":{"result":[{"metric":{},"values":[[1797611400,"1"],[1797611700,"2"]]}]}}""");
             if (query.Contains("pg_stat_statements_seconds_total", StringComparison.Ordinal))
-                return Response("""{"status":"success","data":{"result":[{"metric":{"queryid":"safe-id"},"value":[1797613200,"9"]}]}}""");
+                return Response("""{"status":"success","data":{"result":[{"metric":{"queryid":"42"},"value":[1797613200,"9"]}]}}""");
             if (query.Contains("pg_stat_statements_calls_total", StringComparison.Ordinal))
-                return Response("""{"status":"success","data":{"result":[{"metric":{"queryid":"safe-id"},"value":[1797613200,"3"]}]}}""");
+                return Response("""{"status":"success","data":{"result":[{"metric":{"queryid":"42"},"value":[1797613200,"3"]}]}}""");
             return Response("""{"status":"success","data":{"result":[{"metric":{},"value":[1797613200,"2"]}]}}""");
         });
         using var cache = new MemoryCache(new MemoryCacheOptions());
@@ -107,8 +107,9 @@ public class EngineeringTelemetryTests
         Assert.Equal(2, result.DatabaseExperience.Pressure.Data!.Connections);
         Assert.Equal(2, result.DatabaseExperience.Efficiency.Data!.CacheHitPercent);
         var statement = Assert.Single(result.DatabaseExperience.Statements.Data!);
-        Assert.Equal("safe-id", statement.QueryId);
+        Assert.Equal("42", statement.QueryId);
         Assert.Equal(3000, statement.AverageMilliseconds);
+        Assert.Null(statement.QueryPreview);
         Assert.Equal(2, result.DatabaseExperience.Trend.Data!.Count);
     }
 
