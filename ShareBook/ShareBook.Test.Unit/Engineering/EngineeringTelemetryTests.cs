@@ -87,6 +87,31 @@ public class EngineeringTelemetryTests
         Assert.Equal(12.5, result.ApiExperience.Gc.Data!.HeapBytes);
     }
 
+    [Fact]
+    public async Task Reads_database_pressure_efficiency_and_statement_ids_without_sql_text()
+    {
+        using var handler = new SourceHandler(request =>
+        {
+            var query = Uri.UnescapeDataString(request.RequestUri!.Query);
+            if (request.RequestUri.AbsolutePath == "/api/v1/query_range")
+                return Response("""{"status":"success","data":{"result":[{"metric":{},"values":[[1797611400,"1"],[1797611700,"2"]]}]}}""");
+            if (query.Contains("pg_stat_statements_seconds_total", StringComparison.Ordinal))
+                return Response("""{"status":"success","data":{"result":[{"metric":{"queryid":"safe-id"},"value":[1797613200,"9"]}]}}""");
+            if (query.Contains("pg_stat_statements_calls_total", StringComparison.Ordinal))
+                return Response("""{"status":"success","data":{"result":[{"metric":{"queryid":"safe-id"},"value":[1797613200,"3"]}]}}""");
+            return Response("""{"status":"success","data":{"result":[{"metric":{},"value":[1797613200,"2"]}]}}""");
+        });
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var result = await Create(handler, cache, false, prometheus: true).ReadAsync(24, CancellationToken.None);
+
+        Assert.Equal(2, result.DatabaseExperience.Pressure.Data!.Connections);
+        Assert.Equal(2, result.DatabaseExperience.Efficiency.Data!.CacheHitPercent);
+        var statement = Assert.Single(result.DatabaseExperience.Statements.Data!);
+        Assert.Equal("safe-id", statement.QueryId);
+        Assert.Equal(3000, statement.AverageMilliseconds);
+        Assert.Equal(2, result.DatabaseExperience.Trend.Data!.Count);
+    }
+
     private static EngineeringTelemetry Create(SourceHandler handler, MemoryCache cache, bool configured,
         bool sentinel = true, bool prometheus = false)
     {

@@ -23,10 +23,21 @@ public sealed record ApiGc(double? Gen0CollectionsPerMinute, double? Gen1Collect
     double? Gen2CollectionsPerMinute, double? HeapBytes, double? LargeObjectHeapBytes,
     double? PinnedObjectHeapBytes, double? FragmentationBytes, double? CommittedBytes,
     double? PausePercent);
+public sealed record DatabasePressure(double? Connections, double? ActiveSessions,
+    double? WaitingSessions, double? Locks);
+public sealed record DatabaseEfficiency(double? CacheHitPercent, double? Deadlocks,
+    double? Rollbacks, double? SizeBytes);
+public sealed record DatabaseTrendPoint(DateTimeOffset At, double? Connections,
+    double? CacheHitPercent, double? SizeBytes);
+public sealed record DatabaseStatement(string QueryId, double TotalSeconds, double Calls,
+    double? AverageMilliseconds);
 public sealed record LabeledMetric(string Label, double Value);
 public sealed record ApiExperience(Signal<ApiLatency> Latency, Signal<ApiRuntime> Runtime,
     Signal<IReadOnlyList<ApiTrendPoint>> Trend, Signal<IReadOnlyList<ApiRouteMetric>> Routes,
     Signal<IReadOnlyList<ApiHttpStatusPoint>> HttpStatusHistory, Signal<ApiGc> Gc);
+public sealed record DatabaseExperience(Signal<DatabasePressure> Pressure,
+    Signal<DatabaseEfficiency> Efficiency, Signal<IReadOnlyList<DatabaseTrendPoint>> Trend,
+    Signal<IReadOnlyList<DatabaseStatement>> Statements);
 public sealed record DbCheck(string Status, double DurationMs);
 public sealed record MetricPoint(DateTimeOffset At, double Value);
 public sealed record DependencySignal(string Name, string Impact, string State, string Source, DateTimeOffset CheckedAt);
@@ -34,7 +45,7 @@ public sealed record EngineeringSnapshot(DateTimeOffset From, DateTimeOffset To,
     Signal<ApiTraffic> Api, Signal<NumericMetric> Latency, Signal<DbCheck> Database,
     Signal<IReadOnlyList<MetricPoint>> Cpu, Signal<IReadOnlyList<MetricPoint>> Memory,
     IReadOnlyList<DependencySignal> Dependencies, Signal<NumericMetric> LastBackup, Signal<NumericMetric> LastRestore,
-    ApiExperience ApiExperience);
+    ApiExperience ApiExperience, DatabaseExperience DatabaseExperience);
 
 public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfiguration configuration,
     HealthCheckService healthChecks, TimeProvider timeProvider, IMemoryCache cache)
@@ -42,6 +53,7 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
     private const string PrometheusSource = "Grafana Prometheus";
     private const string ProductRouteSelector = "service_name=\"sharebook-api\",http_route!~\"api/Operations/.*|.*JobExecutor.*\"";
     private const string AllApiSelector = "service_name=\"sharebook-api\"";
+    private const string DatabaseSelector = "service_name=\"sharebook-postgres\",datname=\"sharebook\"";
     private static readonly (string Key, string Name, string Impact)[] Dependencies =
     [
         ("S3", "S3 / PDFs", "Leitura de arquivos"),
@@ -69,6 +81,7 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
             var cpu = ReadHost("cpu", "percent", 1, from, to, step, ct);
             var memory = ReadHost("memory", "available", 1d / (1024 * 1024 * 1024), from, to, step, ct);
             var apiExperience = ReadApiExperience(hours, from, to, ct);
+            var databaseExperience = ReadDatabaseExperience(hours, from, to, ct);
             var latency = ReadProm("ApiP95Milliseconds", hours, to, ct);
             var backup = ReadProm("LastBackupUnixSeconds", hours, to, ct);
             var restore = ReadProm("LastRestoreUnixSeconds", hours, to, ct);
@@ -78,9 +91,10 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
                 var state = reading.Data?.Value switch { 1 => "ok", 0 => "unhealthy", null => reading.State, _ => "noData" };
                 return new DependencySignal(d.Name, d.Impact, state, reading.Source, reading.CheckedAt);
             }));
-            await Task.WhenAll(api, db, cpu, memory, apiExperience, latency, dependencies, backup, restore);
+            await Task.WhenAll(api, db, cpu, memory, apiExperience, databaseExperience, latency, dependencies, backup, restore);
             var snapshot = new EngineeringSnapshot(from, to, await api, await latency, await db,
-                await cpu, await memory, await dependencies, await backup, await restore, await apiExperience);
+                await cpu, await memory, await dependencies, await backup, await restore, await apiExperience,
+                await databaseExperience);
             cache.Set(key, snapshot, TimeSpan.FromSeconds(45));
             return snapshot;
         }
@@ -223,6 +237,91 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
         return SignalFrom(readings.Select(x => x.State), to, value, value.HeapBytes.HasValue || value.CommittedBytes.HasValue);
     }
 
+    private async Task<DatabaseExperience> ReadDatabaseExperience(int hours, DateTimeOffset from, DateTimeOffset to,
+        CancellationToken ct)
+    {
+        if (!TryPrometheus(out _, out _))
+            return new(NoDatabasePressure(to), NoDatabaseEfficiency(to), NoDatabaseTrend(to), NoDatabaseStatements(to));
+
+        var pressure = ReadDatabasePressure(to, ct);
+        var efficiency = ReadDatabaseEfficiency(hours, to, ct);
+        var trend = ReadDatabaseTrend(hours, from, to, ct);
+        var statements = ReadDatabaseStatements(hours, to, ct);
+        await Task.WhenAll(pressure, efficiency, trend, statements);
+        return new(await pressure, await efficiency, await trend, await statements);
+    }
+
+    private async Task<Signal<DatabasePressure>> ReadDatabasePressure(DateTimeOffset to, CancellationToken ct)
+    {
+        var connections = QueryPromScalar($"sum(pg_stat_database_numbackends{{{DatabaseSelector}}})", to, ct);
+        var active = QueryPromScalar($"sum(pg_stat_activity_count{{{DatabaseSelector},state=\"active\"}}) or vector(0)", to, ct);
+        var waiting = QueryPromScalar($"sum(pg_stat_activity_count{{{DatabaseSelector},state=\"active\",wait_event_type=\"Lock\"}}) or vector(0)", to, ct);
+        var locks = QueryPromScalar($"sum(pg_locks_count{{{DatabaseSelector}}}) or vector(0)", to, ct);
+        await Task.WhenAll(connections, active, waiting, locks);
+        var readings = new[] { await connections, await active, await waiting, await locks };
+        var value = new DatabasePressure((await connections).Data?.Value, (await active).Data?.Value,
+            (await waiting).Data?.Value, (await locks).Data?.Value);
+        return SignalFrom(readings.Select(x => x.State), to, value,
+            value.Connections.HasValue || value.ActiveSessions.HasValue);
+    }
+
+    private async Task<Signal<DatabaseEfficiency>> ReadDatabaseEfficiency(int hours, DateTimeOffset to,
+        CancellationToken ct)
+    {
+        var cacheHit = QueryPromScalar(CacheHitQuery("[5m]"), to, ct);
+        var deadlocks = QueryPromScalar($"sum(increase(pg_stat_database_deadlocks{{{DatabaseSelector}}}[{hours}h])) or vector(0)", to, ct);
+        var rollbacks = QueryPromScalar($"sum(increase(pg_stat_database_xact_rollback{{{DatabaseSelector}}}[{hours}h])) or vector(0)", to, ct);
+        var size = QueryPromScalar($"max(pg_database_size_bytes{{{DatabaseSelector}}})", to, ct);
+        await Task.WhenAll(cacheHit, deadlocks, rollbacks, size);
+        var readings = new[] { await cacheHit, await deadlocks, await rollbacks, await size };
+        var value = new DatabaseEfficiency((await cacheHit).Data?.Value, (await deadlocks).Data?.Value,
+            (await rollbacks).Data?.Value, (await size).Data?.Value);
+        return SignalFrom(readings.Select(x => x.State), to, value,
+            value.CacheHitPercent.HasValue || value.SizeBytes.HasValue);
+    }
+
+    private async Task<Signal<IReadOnlyList<DatabaseTrendPoint>>> ReadDatabaseTrend(int hours, DateTimeOffset from,
+        DateTimeOffset to, CancellationToken ct)
+    {
+        var stepSeconds = hours switch { 1 => 60, 24 => 300, _ => 1800 };
+        var connections = QueryPromRange($"sum(pg_stat_database_numbackends{{{DatabaseSelector}}})", from, to, stepSeconds, ct);
+        var cacheHit = QueryPromRange(CacheHitQuery("[5m]"), from, to, stepSeconds, ct);
+        var size = QueryPromRange($"max(pg_database_size_bytes{{{DatabaseSelector}}})", from, to, stepSeconds, ct);
+        await Task.WhenAll(connections, cacheHit, size);
+
+        var byTime = new Dictionary<DateTimeOffset, DatabaseTrendPoint>();
+        ApplyDatabaseTrend(byTime, (await connections).Data, (point, value) => point with { Connections = value });
+        ApplyDatabaseTrend(byTime, (await cacheHit).Data, (point, value) => point with { CacheHitPercent = value });
+        ApplyDatabaseTrend(byTime, (await size).Data, (point, value) => point with { SizeBytes = value });
+        var value = byTime.Values.OrderBy(x => x.At).ToList();
+        return SignalFrom(new[] { await connections, await cacheHit, await size }.Select(x => x.State), to,
+            (IReadOnlyList<DatabaseTrendPoint>)value, value.Count > 0);
+    }
+
+    private async Task<Signal<IReadOnlyList<DatabaseStatement>>> ReadDatabaseStatements(int hours,
+        DateTimeOffset to, CancellationToken ct)
+    {
+        var duration = $"[{hours}h]";
+        var totalTime = QueryPromRows($"topk(10, sum by (queryid) (increase(pg_stat_statements_seconds_total{{{DatabaseSelector}}}{duration})))",
+            to, ct, "queryid");
+        var calls = QueryPromRows($"sum by (queryid) (increase(pg_stat_statements_calls_total{{{DatabaseSelector}}}{duration}))",
+            to, ct, "queryid");
+        await Task.WhenAll(totalTime, calls);
+        var times = (await totalTime).Data;
+        if (times is null)
+            return SignalFrom(new[] { await totalTime, await calls }.Select(x => x.State), to,
+                (IReadOnlyList<DatabaseStatement>)Array.Empty<DatabaseStatement>(), false);
+
+        var callsByQuery = (await calls).Data?.ToDictionary(x => x.Label, x => x.Value, StringComparer.Ordinal) ?? [];
+        var value = times.Where(x => !string.IsNullOrWhiteSpace(x.Label)).Select(x =>
+        {
+            var count = callsByQuery.GetValueOrDefault(x.Label);
+            return new DatabaseStatement(x.Label, x.Value, count, count > 0 ? x.Value / count * 1000 : null);
+        }).OrderByDescending(x => x.TotalSeconds).ToList();
+        return SignalFrom(new[] { await totalTime, await calls }.Select(x => x.State), to,
+            (IReadOnlyList<DatabaseStatement>)value, value.Count > 0);
+    }
+
     private async Task<Signal<NumericMetric>> QueryPromScalar(string query, DateTimeOffset to, CancellationToken ct)
     {
         if (!TryPrometheus(out var url, out var auth)) return new("noData", PrometheusSource, to, null);
@@ -260,7 +359,7 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
     }
 
     private async Task<Signal<IReadOnlyList<LabeledMetric>>> QueryPromRows(string query, DateTimeOffset to,
-        CancellationToken ct)
+        CancellationToken ct, string labelName = "http_route")
     {
         if (!TryPrometheus(out var url, out var auth)) return new("noData", PrometheusSource, to, null);
         var path = $"api/v1/query?query={Uri.EscapeDataString(query)}&time={to.ToUnixTimeSeconds()}";
@@ -270,8 +369,8 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
             var values = new List<LabeledMetric>();
             foreach (var row in root.GetProperty("data").GetProperty("result").EnumerateArray())
             {
-                var label = row.GetProperty("metric").TryGetProperty("http_route", out var route)
-                    ? route.GetString() : null;
+                var label = row.GetProperty("metric").TryGetProperty(labelName, out var sourceLabel)
+                    ? sourceLabel.GetString() : null;
                 if (string.IsNullOrWhiteSpace(label)) continue;
                 if (!double.TryParse(row.GetProperty("value")[1].GetString(), NumberStyles.Float,
                         CultureInfo.InvariantCulture, out var value) || !double.IsFinite(value) || value < 0)
@@ -284,6 +383,9 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
 
     private static string LatencyQuery(double quantile) =>
         $"histogram_quantile({quantile.ToString(CultureInfo.InvariantCulture)}, sum by (le) (rate(http_server_request_duration_seconds_bucket{{{ProductRouteSelector}}}[5m]))) * 1000";
+
+    private static string CacheHitQuery(string duration) =>
+        $"100 * sum(rate(pg_stat_database_blks_hit{{{DatabaseSelector}}}{duration})) / clamp_min(sum(rate(pg_stat_database_blks_hit{{{DatabaseSelector}}}{duration})) + sum(rate(pg_stat_database_blks_read{{{DatabaseSelector}}}{duration})), 1)";
 
     private static void ApplyTrend(Dictionary<DateTimeOffset, ApiTrendPoint> target,
         IReadOnlyList<MetricPoint>? values, Func<ApiTrendPoint, double, ApiTrendPoint> update)
@@ -302,6 +404,16 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
         }
     }
 
+    private static void ApplyDatabaseTrend(Dictionary<DateTimeOffset, DatabaseTrendPoint> target,
+        IReadOnlyList<MetricPoint>? values, Func<DatabaseTrendPoint, double, DatabaseTrendPoint> update)
+    {
+        foreach (var value in values ?? [])
+        {
+            var point = target.GetValueOrDefault(value.At) ?? new(value.At, null, null, null);
+            target[value.At] = update(point, value.Value);
+        }
+    }
+
     private static bool IsInternalRoute(string route) =>
         route.StartsWith("api/Operations/", StringComparison.OrdinalIgnoreCase)
         || route.Contains("JobExecutor", StringComparison.OrdinalIgnoreCase);
@@ -312,6 +424,10 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
     private static Signal<IReadOnlyList<ApiRouteMetric>> NoApiRoutes(DateTimeOffset to) => new("noData", PrometheusSource, to, null);
     private static Signal<IReadOnlyList<ApiHttpStatusPoint>> NoHttpStatusHistory(DateTimeOffset to) => new("noData", PrometheusSource, to, null);
     private static Signal<ApiGc> NoApiGc(DateTimeOffset to) => new("noData", PrometheusSource, to, null);
+    private static Signal<DatabasePressure> NoDatabasePressure(DateTimeOffset to) => new("noData", PrometheusSource, to, null);
+    private static Signal<DatabaseEfficiency> NoDatabaseEfficiency(DateTimeOffset to) => new("noData", PrometheusSource, to, null);
+    private static Signal<IReadOnlyList<DatabaseTrendPoint>> NoDatabaseTrend(DateTimeOffset to) => new("noData", PrometheusSource, to, null);
+    private static Signal<IReadOnlyList<DatabaseStatement>> NoDatabaseStatements(DateTimeOffset to) => new("noData", PrometheusSource, to, null);
 
     private static Signal<T> SignalFrom<T>(IEnumerable<string> states, DateTimeOffset to,
         T value, bool hasData) where T : class
