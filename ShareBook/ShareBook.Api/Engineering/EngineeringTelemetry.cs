@@ -42,6 +42,16 @@ public sealed record ApiExperience(Signal<ApiLatency> Latency, Signal<ApiRuntime
 public sealed record DatabaseExperience(Signal<DatabasePressure> Pressure,
     Signal<DatabaseEfficiency> Efficiency, Signal<IReadOnlyList<DatabaseTrendPoint>> Trend,
     Signal<IReadOnlyList<DatabaseStatement>> Statements);
+public sealed record InfrastructureCapacity(double? CpuPercent, double? MemoryTotalBytes,
+    double? MemoryAvailableBytes, double? SwapTotalBytes, double? SwapFreeBytes, double? DiskTotalBytes,
+    double? DiskAvailableBytes, double? IoWaitPercent, double? Load1, double? Load5, double? Load15);
+public sealed record InfrastructureTrendPoint(DateTimeOffset At, double? CpuPercent, double? MemoryUsedBytes,
+    double? DiskUsedBytes, double? NetworkReceiveBytesPerSecond, double? NetworkTransmitBytesPerSecond);
+public sealed record ContainerUsage(string Name, double? CpuPercent, double? MemoryBytes,
+    double? NetworkReceiveBytesPerSecond, double? NetworkTransmitBytesPerSecond, double? IoBytesPerSecond,
+    DateTimeOffset? StartedAt);
+public sealed record InfrastructureExperience(Signal<InfrastructureCapacity> Capacity,
+    Signal<IReadOnlyList<InfrastructureTrendPoint>> Trend, Signal<IReadOnlyList<ContainerUsage>> Containers);
 public sealed record DbCheck(string Status, double DurationMs);
 public sealed record MetricPoint(DateTimeOffset At, double Value);
 public sealed record DependencySignal(string Name, string Impact, string State, string Source, DateTimeOffset CheckedAt);
@@ -49,7 +59,7 @@ public sealed record EngineeringSnapshot(DateTimeOffset From, DateTimeOffset To,
     Signal<ApiTraffic> Api, Signal<NumericMetric> Latency, Signal<DbCheck> Database,
     Signal<IReadOnlyList<MetricPoint>> Cpu, Signal<IReadOnlyList<MetricPoint>> Memory,
     IReadOnlyList<DependencySignal> Dependencies, Signal<NumericMetric> LastBackup, Signal<NumericMetric> LastRestore,
-    ApiExperience ApiExperience, DatabaseExperience DatabaseExperience);
+    ApiExperience ApiExperience, DatabaseExperience DatabaseExperience, InfrastructureExperience InfrastructureExperience);
 
 public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfiguration configuration,
     HealthCheckService healthChecks, TimeProvider timeProvider, IMemoryCache cache,
@@ -59,6 +69,8 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
     private const string ProductRouteSelector = "service_name=\"sharebook-api\",http_route!~\"api/Operations/.*|.*JobExecutor.*\"";
     private const string AllApiSelector = "service_name=\"sharebook-api\"";
     private const string DatabaseSelector = "service_name=\"sharebook-postgres\",datname=\"sharebook\"";
+    private const string HostSelector = "service_name=\"sharebook-vps\"";
+    private const string ContainerSelector = "service_name=\"sharebook-containers\",name!=\"\",name!=\"/\"";
     private static readonly (string Key, string Name, string Impact)[] Dependencies =
     [
         ("S3", "S3 / PDFs", "Leitura de arquivos"),
@@ -87,6 +99,7 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
             var memory = ReadHost("memory", "available", 1d / (1024 * 1024 * 1024), from, to, step, ct);
             var apiExperience = ReadApiExperience(hours, from, to, ct);
             var databaseExperience = ReadDatabaseExperience(hours, from, to, ct);
+            var infrastructureExperience = ReadInfrastructureExperience(hours, from, to, ct);
             var latency = ReadProm("ApiP95Milliseconds", hours, to, ct);
             var backup = ReadProm("LastBackupUnixSeconds", hours, to, ct);
             var restore = ReadProm("LastRestoreUnixSeconds", hours, to, ct);
@@ -96,10 +109,10 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
                 var state = reading.Data?.Value switch { 1 => "ok", 0 => "unhealthy", null => reading.State, _ => "noData" };
                 return new DependencySignal(d.Name, d.Impact, state, reading.Source, reading.CheckedAt);
             }));
-            await Task.WhenAll(api, db, cpu, memory, apiExperience, databaseExperience, latency, dependencies, backup, restore);
+            await Task.WhenAll(api, db, cpu, memory, apiExperience, databaseExperience, infrastructureExperience, latency, dependencies, backup, restore);
             var snapshot = new EngineeringSnapshot(from, to, await api, await latency, await db,
                 await cpu, await memory, await dependencies, await backup, await restore, await apiExperience,
-                await databaseExperience);
+                await databaseExperience, await infrastructureExperience);
             cache.Set(key, snapshot, TimeSpan.FromSeconds(45));
             return snapshot;
         }
@@ -337,6 +350,92 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
         return queries.GetValueOrDefault(queryId) is { } query ? new(queryId, query) : null;
     }
 
+    private async Task<InfrastructureExperience> ReadInfrastructureExperience(int hours, DateTimeOffset from,
+        DateTimeOffset to, CancellationToken ct)
+    {
+        if (!TryPrometheus(out _, out _))
+            return new(NoInfrastructureCapacity(to), NoInfrastructureTrend(to), NoInfrastructureContainers(to));
+
+        var capacity = ReadInfrastructureCapacity(to, ct);
+        var trend = ReadInfrastructureTrend(hours, from, to, ct);
+        var containers = ReadContainerUsage(to, ct);
+        await Task.WhenAll(capacity, trend, containers);
+        return new(await capacity, await trend, await containers);
+    }
+
+    private async Task<Signal<InfrastructureCapacity>> ReadInfrastructureCapacity(DateTimeOffset to,
+        CancellationToken ct)
+    {
+        var cpu = QueryPromScalar($"100 - (avg(rate(node_cpu_seconds_total{{{HostSelector},mode=\"idle\"}}[5m])) * 100)", to, ct);
+        var memoryTotal = QueryPromScalar($"max(node_memory_MemTotal_bytes{{{HostSelector}}})", to, ct);
+        var memoryAvailable = QueryPromScalar($"max(node_memory_MemAvailable_bytes{{{HostSelector}}})", to, ct);
+        var swapTotal = QueryPromScalar($"max(node_memory_SwapTotal_bytes{{{HostSelector}}})", to, ct);
+        var swapFree = QueryPromScalar($"max(node_memory_SwapFree_bytes{{{HostSelector}}})", to, ct);
+        var diskTotal = QueryPromScalar($"max(node_filesystem_size_bytes{{{HostSelector},mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}})", to, ct);
+        var diskAvailable = QueryPromScalar($"max(node_filesystem_avail_bytes{{{HostSelector},mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}})", to, ct);
+        var ioWait = QueryPromScalar($"avg(rate(node_cpu_seconds_total{{{HostSelector},mode=\"iowait\"}}[5m])) * 100", to, ct);
+        var load1 = QueryPromScalar($"max(node_load1{{{HostSelector}}})", to, ct);
+        var load5 = QueryPromScalar($"max(node_load5{{{HostSelector}}})", to, ct);
+        var load15 = QueryPromScalar($"max(node_load15{{{HostSelector}}})", to, ct);
+        await Task.WhenAll(cpu, memoryTotal, memoryAvailable, swapTotal, swapFree, diskTotal, diskAvailable,
+            ioWait, load1, load5, load15);
+        var readings = new[] { await cpu, await memoryTotal, await memoryAvailable, await swapTotal, await swapFree,
+            await diskTotal, await diskAvailable, await ioWait, await load1, await load5, await load15 };
+        var value = new InfrastructureCapacity((await cpu).Data?.Value, (await memoryTotal).Data?.Value,
+            (await memoryAvailable).Data?.Value, (await swapTotal).Data?.Value, (await swapFree).Data?.Value,
+            (await diskTotal).Data?.Value, (await diskAvailable).Data?.Value, (await ioWait).Data?.Value,
+            (await load1).Data?.Value, (await load5).Data?.Value, (await load15).Data?.Value);
+        return SignalFrom(readings.Select(x => x.State), to, value,
+            value.CpuPercent.HasValue || value.MemoryTotalBytes.HasValue || value.DiskTotalBytes.HasValue);
+    }
+
+    private async Task<Signal<IReadOnlyList<InfrastructureTrendPoint>>> ReadInfrastructureTrend(int hours,
+        DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
+    {
+        var stepSeconds = hours switch { 1 => 60, 24 => 300, _ => 1800 };
+        var cpu = QueryPromRange($"100 - (avg(rate(node_cpu_seconds_total{{{HostSelector},mode=\"idle\"}}[5m])) * 100)", from, to, stepSeconds, ct);
+        var memory = QueryPromRange($"max(node_memory_MemTotal_bytes{{{HostSelector}}} - node_memory_MemAvailable_bytes{{{HostSelector}}})", from, to, stepSeconds, ct);
+        var disk = QueryPromRange($"max(node_filesystem_size_bytes{{{HostSelector},mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}} - node_filesystem_avail_bytes{{{HostSelector},mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}})", from, to, stepSeconds, ct);
+        var received = QueryPromRange($"sum(rate(node_network_receive_bytes_total{{{HostSelector},device!~\"lo|veth.*\"}}[5m]))", from, to, stepSeconds, ct);
+        var transmitted = QueryPromRange($"sum(rate(node_network_transmit_bytes_total{{{HostSelector},device!~\"lo|veth.*\"}}[5m]))", from, to, stepSeconds, ct);
+        await Task.WhenAll(cpu, memory, disk, received, transmitted);
+        var points = new Dictionary<DateTimeOffset, InfrastructureTrendPoint>();
+        ApplyInfrastructureTrend(points, (await cpu).Data, (point, value) => point with { CpuPercent = value });
+        ApplyInfrastructureTrend(points, (await memory).Data, (point, value) => point with { MemoryUsedBytes = value });
+        ApplyInfrastructureTrend(points, (await disk).Data, (point, value) => point with { DiskUsedBytes = value });
+        ApplyInfrastructureTrend(points, (await received).Data, (point, value) => point with { NetworkReceiveBytesPerSecond = value });
+        ApplyInfrastructureTrend(points, (await transmitted).Data, (point, value) => point with { NetworkTransmitBytesPerSecond = value });
+        var value = points.Values.OrderBy(x => x.At).ToList();
+        return SignalFrom(new[] { await cpu, await memory, await disk, await received, await transmitted }.Select(x => x.State), to,
+            (IReadOnlyList<InfrastructureTrendPoint>)value, value.Count > 0);
+    }
+
+    private async Task<Signal<IReadOnlyList<ContainerUsage>>> ReadContainerUsage(DateTimeOffset to,
+        CancellationToken ct)
+    {
+        var cpu = QueryPromRows($"sum by (name) (rate(container_cpu_usage_seconds_total{{{ContainerSelector}}}[5m])) * 100", to, ct, "name");
+        var memory = QueryPromRows($"sum by (name) (container_memory_working_set_bytes{{{ContainerSelector}}})", to, ct, "name");
+        var received = QueryPromRows($"sum by (name) (rate(container_network_receive_bytes_total{{{ContainerSelector}}}[5m]))", to, ct, "name");
+        var transmitted = QueryPromRows($"sum by (name) (rate(container_network_transmit_bytes_total{{{ContainerSelector}}}[5m]))", to, ct, "name");
+        var io = QueryPromRows($"sum by (name) (rate(container_fs_reads_bytes_total{{{ContainerSelector}}}[5m]) + rate(container_fs_writes_bytes_total{{{ContainerSelector}}}[5m]))", to, ct, "name");
+        var started = QueryPromRows($"max by (name) (container_start_time_seconds{{{ContainerSelector}}})", to, ct, "name");
+        await Task.WhenAll(cpu, memory, received, transmitted, io, started);
+        var rows = new Dictionary<string, ContainerUsage>(StringComparer.Ordinal);
+        ApplyContainers(rows, (await cpu).Data, (usage, value) => usage with { CpuPercent = value });
+        ApplyContainers(rows, (await memory).Data, (usage, value) => usage with { MemoryBytes = value });
+        ApplyContainers(rows, (await received).Data, (usage, value) => usage with { NetworkReceiveBytesPerSecond = value });
+        ApplyContainers(rows, (await transmitted).Data, (usage, value) => usage with { NetworkTransmitBytesPerSecond = value });
+        ApplyContainers(rows, (await io).Data, (usage, value) => usage with { IoBytesPerSecond = value });
+        ApplyContainers(rows, (await started).Data, (usage, value) => usage with
+        {
+            StartedAt = value is > 0 and < 253402300799 ? DateTimeOffset.FromUnixTimeSeconds((long)value) : null
+        });
+        var value = rows.Values.OrderByDescending(x => x.CpuPercent ?? 0).ThenByDescending(x => x.MemoryBytes ?? 0)
+            .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase).Take(100).ToList();
+        return SignalFrom(new[] { await cpu, await memory, await received, await transmitted, await io, await started }.Select(x => x.State), to,
+            (IReadOnlyList<ContainerUsage>)value, value.Count > 0);
+    }
+
     private async Task<IReadOnlyDictionary<string, string>> ReadStatementQueries(IEnumerable<string> queryIds,
         CancellationToken ct)
     {
@@ -463,6 +562,27 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
         }
     }
 
+    private static void ApplyInfrastructureTrend(Dictionary<DateTimeOffset, InfrastructureTrendPoint> target,
+        IReadOnlyList<MetricPoint>? values, Func<InfrastructureTrendPoint, double, InfrastructureTrendPoint> update)
+    {
+        foreach (var value in values ?? [])
+        {
+            var point = target.GetValueOrDefault(value.At) ?? new(value.At, null, null, null, null, null);
+            target[value.At] = update(point, value.Value);
+        }
+    }
+
+    private static void ApplyContainers(Dictionary<string, ContainerUsage> target, IReadOnlyList<LabeledMetric>? rows,
+        Func<ContainerUsage, double, ContainerUsage> update)
+    {
+        foreach (var row in rows ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(row.Label) || row.Label is "/" or "<root>") continue;
+            var usage = target.GetValueOrDefault(row.Label) ?? new(row.Label, null, null, null, null, null, null);
+            target[row.Label] = update(usage, row.Value);
+        }
+    }
+
     private static bool IsInternalRoute(string route) =>
         route.StartsWith("api/Operations/", StringComparison.OrdinalIgnoreCase)
         || route.Contains("JobExecutor", StringComparison.OrdinalIgnoreCase);
@@ -489,6 +609,9 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
     private static Signal<DatabaseEfficiency> NoDatabaseEfficiency(DateTimeOffset to) => new("noData", PrometheusSource, to, null);
     private static Signal<IReadOnlyList<DatabaseTrendPoint>> NoDatabaseTrend(DateTimeOffset to) => new("noData", PrometheusSource, to, null);
     private static Signal<IReadOnlyList<DatabaseStatement>> NoDatabaseStatements(DateTimeOffset to) => new("noData", PrometheusSource, to, null);
+    private static Signal<InfrastructureCapacity> NoInfrastructureCapacity(DateTimeOffset to) => new("noData", PrometheusSource, to, null);
+    private static Signal<IReadOnlyList<InfrastructureTrendPoint>> NoInfrastructureTrend(DateTimeOffset to) => new("noData", PrometheusSource, to, null);
+    private static Signal<IReadOnlyList<ContainerUsage>> NoInfrastructureContainers(DateTimeOffset to) => new("noData", PrometheusSource, to, null);
 
     private static Signal<T> SignalFrom<T>(IEnumerable<string> states, DateTimeOffset to,
         T value, bool hasData) where T : class
