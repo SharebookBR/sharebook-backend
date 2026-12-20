@@ -361,6 +361,48 @@ namespace ShareBook.Infra.Data.Migrations
                     b.ToTable("Categories");
                 });
 
+            modelBuilder.Entity("ShareBook.Domain.DependencyHealthSample", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Dependency")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("DetailsJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("FailureCode")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<double?>("LatencyMilliseconds")
+                        .HasColumnType("double precision");
+
+                    b.Property<DateTime>("ObservedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Dependency", "ObservedAtUtc");
+
+                    b.ToTable("DependencyHealthSamples");
+                });
+
             modelBuilder.Entity("ShareBook.Domain.EFLog", b =>
                 {
                     b.Property<Guid>("Id")
@@ -694,6 +736,36 @@ namespace ShareBook.Infra.Data.Migrations
                     b.HasIndex("CompletedAtUtc", "CanceledAtUtc", "NextEmailAtUtc");
 
                     b.ToTable("OnboardingJourneys");
+                });
+
+            modelBuilder.Entity("ShareBook.Domain.OperationalEvidence", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Kind", "OccurredAtUtc");
+
+                    b.ToTable("OperationalEvidences");
                 });
 
             modelBuilder.Entity("ShareBook.Domain.Tag", b =>

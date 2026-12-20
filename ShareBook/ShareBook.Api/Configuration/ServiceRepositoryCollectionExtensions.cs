@@ -13,6 +13,7 @@ using ShareBook.Service.Analytics;
 using ShareBook.Service.AwsSqs;
 using ShareBook.Service.BookDownloadEvents;
 using ShareBook.Service.DownloadLogs;
+using ShareBook.Service.DependencyHealth;
 using ShareBook.Service.EBook;
 using ShareBook.Service.Home;
 using ShareBook.Service.Importer;
@@ -62,6 +63,9 @@ public static class ServiceRepositoryCollectionExtensions
         services.AddSingleton<IAnalyticsBookCatalogMetadataService, AnalyticsBookCatalogMetadataService>();
         services.AddSingleton<IAnalyticsService, AnalyticsService>();
         services.AddHostedService<AnalyticsDashboardWarmupHostedService>();
+        services.AddScoped<IDependencyHealthCollector, DependencyHealthCollector>();
+        services.AddScoped<IDependencyHealthEventRecorder, DependencyHealthEventRecorder>();
+        services.AddHostedService<DependencyHealthCollectorHostedService>();
 
         //repositories
         services.AddScoped<IBookRepository, BookRepository>();

@@ -14,6 +14,7 @@ using ShareBook.Repository.Repository;
 using ShareBook.Repository.UoW;
 using ShareBook.Service.Generic;
 using ShareBook.Service.Muambator;
+using ShareBook.Service.DependencyHealth;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -30,7 +31,7 @@ public class BookUserService(
     IBookRepository bookRepository,
     IUnitOfWork unitOfWork,
     IValidator<BookUser> validator, IConfiguration configuration, ICurrentUserAccessor currentUserAccessor, ILogger<BookUserService>? logger = null,
-    TimeProvider? timeProvider = null) : BaseService<BookUser>(context, unitOfWork, validator), IBookUserService
+    TimeProvider? timeProvider = null, IDependencyHealthEventRecorder? dependencyEvents = null) : BaseService<BookUser>(context, unitOfWork, validator), IBookUserService
 {
     private readonly ApplicationDbContext _context = context;
     private readonly IBookService _bookService = bookService;
@@ -41,6 +42,7 @@ public class BookUserService(
     private readonly ICurrentUserAccessor _currentUserAccessor = currentUserAccessor;
     private readonly ILogger<BookUserService> _logger = logger ?? NullLogger<BookUserService>.Instance;
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
+    private readonly IDependencyHealthEventRecorder? _dependencyEvents = dependencyEvents;
 
     public async Task<IList<User>> GetGranteeUsersByBookIdAsync(Guid bookId) =>
         await _repository.Get().Include(x => x.User)
@@ -448,10 +450,14 @@ public class BookUserService(
             try
             {
                 await _muambatorService.AddPackageToTrackerAsync(book, winnerBookUser.User, trackingNumber);
+                if (_dependencyEvents is not null)
+                    await _dependencyEvents.RecordAsync("tracking", "ok", "Muambator");
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Falha ao enviar rastreio para o Muambator. Livro: {BookId}, Rastreio: {TrackingNumber}", bookId, trackingNumber);
+                if (_dependencyEvents is not null)
+                    await _dependencyEvents.RecordAsync("tracking", "unhealthy", "Muambator", ex.GetType().Name);
             }
         }
 

@@ -54,7 +54,14 @@ public sealed record InfrastructureExperience(Signal<InfrastructureCapacity> Cap
     Signal<IReadOnlyList<InfrastructureTrendPoint>> Trend, Signal<IReadOnlyList<ContainerUsage>> Containers);
 public sealed record DbCheck(string Status, double DurationMs);
 public sealed record MetricPoint(DateTimeOffset At, double Value);
-public sealed record DependencySignal(string Name, string Impact, string State, string Source, DateTimeOffset CheckedAt);
+public sealed record DependencySignal(string Name, string Impact, string State, string Source, DateTimeOffset CheckedAt)
+{
+    public double? LatencyMilliseconds { get; init; }
+    public int ChecksInWindow { get; init; }
+    public int FailedChecksInWindow { get; init; }
+    public IReadOnlyDictionary<string, double> Measures { get; init; } = new Dictionary<string, double>();
+    public string? Note { get; init; }
+}
 public sealed record EngineeringSnapshot(DateTimeOffset From, DateTimeOffset To,
     Signal<ApiTraffic> Api, Signal<NumericMetric> Latency, Signal<DbCheck> Database,
     Signal<IReadOnlyList<MetricPoint>> Cpu, Signal<IReadOnlyList<MetricPoint>> Memory,
@@ -71,12 +78,12 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
     private const string DatabaseSelector = "service_name=\"sharebook-postgres\",datname=\"sharebook\"";
     private const string HostSelector = "service_name=\"sharebook-vps\"";
     private const string ContainerSelector = "service_name=\"sharebook-containers\",name!=\"\",name!=\"/\"";
-    private static readonly (string Key, string Name, string Impact)[] Dependencies =
+    private static readonly (string Key, string Name, string Impact, string Note)[] Dependencies =
     [
-        ("S3", "S3 / PDFs", "Leitura de arquivos"),
-        ("Sqs", "SQS", "Atraso dos jobs"),
-        ("Smtp", "SMTP / Stalwart", "Confirmação e reenvio"),
-        ("Tracking", "Muambator / Correios", "Rastreios e CEP")
+        ("s3", "S3 / PDFs", "Entrega dos ebooks", "Checagem read-only do bucket usado pelos PDFs."),
+        ("sqs", "Filas SQS", "Envio assíncrono de e-mail", "Mostra a fila apenas quando ela está ativa nesta produção."),
+        ("smtp", "SMTP / Stalwart", "Confirmações e avisos", "Conecta e autentica sem enviar mensagem."),
+        ("tracking", "Muambator / Correios", "Rastreios e CEP", "Integração orientada a evento; aguarda uma operação real de rastreio.")
     ];
     private readonly SemaphoreSlim[] _windows = [new(1), new(1), new(1)];
 
@@ -101,14 +108,9 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
             var databaseExperience = ReadDatabaseExperience(hours, from, to, ct);
             var infrastructureExperience = ReadInfrastructureExperience(hours, from, to, ct);
             var latency = ReadProm("ApiP95Milliseconds", hours, to, ct);
-            var backup = ReadProm("LastBackupUnixSeconds", hours, to, ct);
-            var restore = ReadProm("LastRestoreUnixSeconds", hours, to, ct);
-            var dependencies = Task.WhenAll(Dependencies.Select(async d =>
-            {
-                var reading = await ReadProm(d.Key, hours, to, ct);
-                var state = reading.Data?.Value switch { 1 => "ok", 0 => "unhealthy", null => reading.State, _ => "noData" };
-                return new DependencySignal(d.Name, d.Impact, state, reading.Source, reading.CheckedAt);
-            }));
+            var backup = ReadOperationalEvidence("backup", to, ct);
+            var restore = ReadOperationalEvidence("restore", to, ct);
+            var dependencies = ReadDependencies(hours, from, to, ct);
             await Task.WhenAll(api, db, cpu, memory, apiExperience, databaseExperience, infrastructureExperience, latency, dependencies, backup, restore);
             var snapshot = new EngineeringSnapshot(from, to, await api, await latency, await db,
                 await cpu, await memory, await dependencies, await backup, await restore, await apiExperience,
@@ -126,6 +128,105 @@ public sealed class EngineeringTelemetry(IHttpClientFactory factory, IConfigurat
         query = query.Replace("{hours}", hours.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
         return await QueryPromScalar(query, to, ct);
     }
+
+    private async Task<IReadOnlyList<DependencySignal>> ReadDependencies(int hours, DateTimeOffset from,
+        DateTimeOffset to, CancellationToken ct)
+    {
+        const string source = "Coletor operacional da API";
+        if (scopeFactory is null)
+            return Dependencies.Select(d => new DependencySignal(d.Name, d.Impact, "noData", source, to)
+            { Note = d.Note }).ToList();
+
+        using var scope = scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var keys = Dependencies.Select(d => d.Key).ToArray();
+        var samplesInWindow = await db.DependencyHealthSamples.AsNoTracking()
+            .Where(sample => keys.Contains(sample.Dependency) && sample.ObservedAtUtc >= from.UtcDateTime
+                && sample.ObservedAtUtc <= to.UtcDateTime)
+            .ToListAsync(ct);
+        var latest = await db.DependencyHealthSamples.AsNoTracking()
+            .Where(sample => keys.Contains(sample.Dependency))
+            .GroupBy(sample => sample.Dependency)
+            .Select(group => group.OrderByDescending(sample => sample.ObservedAtUtc).First())
+            .ToListAsync(ct);
+        var latestByDependency = latest.ToDictionary(sample => sample.Dependency, StringComparer.Ordinal);
+
+        return Dependencies.Select(dependency =>
+        {
+            if (dependency.Key == "tracking")
+            {
+                var enabled = bool.TryParse(configuration["Muambator:IsActive"], out var active) && active;
+                if (latestByDependency.TryGetValue(dependency.Key, out var tracking))
+                {
+                    var trackingSamples = samplesInWindow.Where(sample => sample.Dependency == dependency.Key).ToList();
+                    return new DependencySignal(dependency.Name, dependency.Impact, tracking.State, tracking.Source,
+                        new DateTimeOffset(DateTime.SpecifyKind(tracking.ObservedAtUtc, DateTimeKind.Utc)))
+                    {
+                        ChecksInWindow = trackingSamples.Count,
+                        FailedChecksInWindow = trackingSamples.Count(sample => sample.State == "unhealthy"),
+                        Note = dependency.Note
+                    };
+                }
+                return new DependencySignal(dependency.Name, dependency.Impact, enabled ? "noData" : "disabled",
+                    "Muambator (evento operacional)", to) { Note = dependency.Note };
+            }
+
+            if (!latestByDependency.TryGetValue(dependency.Key, out var current))
+                return new DependencySignal(dependency.Name, dependency.Impact, "noData", source, to)
+                { Note = "Ainda não há uma coleta concluída para esta dependência." };
+
+            var samples = samplesInWindow.Where(sample => sample.Dependency == dependency.Key).ToList();
+            return new DependencySignal(dependency.Name, dependency.Impact, current.State, current.Source,
+                new DateTimeOffset(DateTime.SpecifyKind(current.ObservedAtUtc, DateTimeKind.Utc)))
+            {
+                LatencyMilliseconds = current.LatencyMilliseconds,
+                ChecksInWindow = samples.Count,
+                FailedChecksInWindow = samples.Count(sample => sample.State == "unhealthy"),
+                Measures = ReadMeasures(current.DetailsJson),
+                Note = current.State == "disabled" ? DisabledNote(dependency.Key) : dependency.Note
+            };
+        }).ToList();
+    }
+
+    private async Task<Signal<NumericMetric>> ReadOperationalEvidence(string kind, DateTimeOffset to,
+        CancellationToken ct)
+    {
+        const string source = "Registro operacional";
+        if (scopeFactory is null) return new("noData", source, to, null);
+        using var scope = scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var latest = await db.OperationalEvidences.AsNoTracking()
+            .Where(evidence => evidence.Kind == kind)
+            .OrderByDescending(evidence => evidence.OccurredAtUtc)
+            .FirstOrDefaultAsync(ct);
+        return latest is null
+            ? new("noData", source, to, null)
+            : new("ok", latest.Source, new DateTimeOffset(DateTime.SpecifyKind(latest.OccurredAtUtc, DateTimeKind.Utc)),
+                new(latest.OccurredAtUtc.Subtract(DateTime.UnixEpoch).TotalSeconds));
+    }
+
+    private static IReadOnlyDictionary<string, double> ReadMeasures(string detailsJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(detailsJson);
+            return document.RootElement.EnumerateObject()
+                .Where(property => property.Value.ValueKind == JsonValueKind.Number && property.Value.TryGetDouble(out _))
+                .ToDictionary(property => property.Name, property => property.Value.GetDouble(), StringComparer.Ordinal);
+        }
+        catch (JsonException)
+        {
+            return new Dictionary<string, double>();
+        }
+    }
+
+    private static string DisabledNote(string dependency) => dependency switch
+    {
+        "sqs" => "Filas SQS estão desativadas nesta produção; e-mails usam SMTP direto.",
+        "s3" => "Armazenamento de PDFs está desativado nesta produção.",
+        "smtp" => "Envio de e-mail está desativado nesta produção.",
+        _ => "Esta dependência está desativada nesta produção."
+    };
 
     private async Task<ApiExperience> ReadApiExperience(int hours, DateTimeOffset from, DateTimeOffset to,
         CancellationToken ct)

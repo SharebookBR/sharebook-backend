@@ -40,6 +40,8 @@ public class ApplicationDbContext : DbContext
     public DbSet<MeetupParticipant> MeetupParticipants { get; set; }
 
     public DbSet<MailBounce> MailBounces { get; set; }
+    public DbSet<DependencyHealthSample> DependencyHealthSamples { get; set; }
+    public DbSet<OperationalEvidence> OperationalEvidences { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
