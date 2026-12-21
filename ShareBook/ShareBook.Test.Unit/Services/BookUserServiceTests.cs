@@ -315,7 +315,7 @@ public class BookUserServiceTests
         Assert.Equal(new DateTime(2026, 12, 20, 12, 0, 0, DateTimeKind.Utc), persisted.ApprovedAt);
         Assert.StartsWith("Registro anterior\n", persisted.AdminNotes);
         Assert.Contains("Status alterado por Raffa: Cancelado → Disponível. Motivo: PDF revisado.", persisted.AdminNotes);
-        var request = await context.BookUser.SingleAsync(x => x.BookId == bookId);
+        var request = await context.BookUser.SingleAsync(x => x.BookId == bookId && x.UserId == historicalRequest.UserId);
         Assert.Equal(DonationStatus.Denied, request.Status);
         Assert.Equal("Nota original", request.Note);
         bookUsersEmailService.VerifyNoOtherCalls();
