@@ -321,7 +321,7 @@ public class BookController(IBookService bookService,
 
         var admin = await GetSessionUserAsync();
         await _bookUserService.ChangeStatusAsync(bookId, model.NewStatus!.Value, model.Reason, admin?.Name ?? "Administração");
-        return Ok(new Result("O status foi alterado para aguardando decisão da pessoa doadora."));
+        return Ok(new Result("O status do livro foi alterado."));
     }
 
     [Authorize("Bearer")]
