@@ -290,6 +290,61 @@ public class BookUserServiceTests
     }
 
     [Fact]
+    public async Task ChangeStatus_ReactivatesCanceledEbookWithoutChangingRequestsOrSendingEmail()
+    {
+        await using var context = CreateContext();
+        var book = BookMock.GetLordTheRings();
+        book.Id = bookId;
+        book.Type = BookType.Eletronic;
+        book.Status = BookStatus.Canceled;
+        book.EBookPdfPath = "ebooks/existing.pdf";
+        book.ApprovedAt = new DateTime(2026, 12, 20, 12, 0, 0, DateTimeKind.Utc);
+        book.AdminNotes = "Registro anterior";
+        var historicalRequest = new BookUser { BookId = bookId, Book = book, UserId = Guid.NewGuid() };
+        historicalRequest.UpdateBookUser(DonationStatus.Denied, "Nota original");
+        context.Books.Add(book);
+        context.BookUser.Add(historicalRequest);
+        await context.SaveChangesAsync();
+
+        await CreateService(context).ChangeStatusAsync(bookId, BookStatus.Available, "  PDF revisado.  ", "Raffa");
+
+        context.ChangeTracker.Clear();
+        var persisted = await context.Books.SingleAsync(x => x.Id == bookId);
+        Assert.Equal(BookStatus.Available, persisted.Status);
+        Assert.Equal("ebooks/existing.pdf", persisted.EBookPdfPath);
+        Assert.Equal(new DateTime(2026, 12, 20, 12, 0, 0, DateTimeKind.Utc), persisted.ApprovedAt);
+        Assert.StartsWith("Registro anterior\n", persisted.AdminNotes);
+        Assert.Contains("Status alterado por Raffa: Cancelado → Disponível. Motivo: PDF revisado.", persisted.AdminNotes);
+        var request = await context.BookUser.SingleAsync(x => x.BookId == bookId);
+        Assert.Equal(DonationStatus.Denied, request.Status);
+        Assert.Equal("Nota original", request.Note);
+        bookUsersEmailService.VerifyNoOtherCalls();
+        bookEmailService.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(BookType.Printed, BookStatus.Canceled, "ebooks/existing.pdf")]
+    [InlineData(BookType.Eletronic, BookStatus.Canceled, null)]
+    [InlineData(BookType.Eletronic, BookStatus.WaitingSend, "ebooks/existing.pdf")]
+    public async Task ChangeStatus_RefusesReactivationOutsideEligibleEbooks(BookType type, BookStatus status, string? pdfPath)
+    {
+        await using var context = CreateContext();
+        var book = BookMock.GetLordTheRings();
+        book.Id = bookId;
+        book.Type = type;
+        book.Status = status;
+        book.EBookPdfPath = pdfPath;
+        context.Books.Add(book);
+        await context.SaveChangesAsync();
+
+        await Assert.ThrowsAsync<ShareBookException>(() =>
+            CreateService(context).ChangeStatusAsync(bookId, BookStatus.Available, "PDF revisado.", "Raffa"));
+
+        Assert.Equal(status, book.Status);
+        bookUsersEmailService.VerifyNoOtherCalls();
+    }
+
+    [Fact]
     public async Task ChangeStatus_RejectsAnUnsupportedTransition()
     {
         await using var context = CreateContext();

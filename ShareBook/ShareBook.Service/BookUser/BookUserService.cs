@@ -287,29 +287,44 @@ public class BookUserService(
             if (book == null)
                 throw new ShareBookException(ShareBookException.Error.NotFound);
 
-            if (book.Status != BookStatus.WaitingSend || newStatus != BookStatus.AwaitingDonorDecision)
-                throw new ShareBookException(ShareBookException.Error.BadRequest, "Por enquanto, apenas a transição de Aguardando envio para Aguardando decisão da pessoa doadora é permitida.");
+            string transition;
+            if (book.IsEbook() && book.Status == BookStatus.Canceled && newStatus == BookStatus.Available)
+            {
+                if (string.IsNullOrWhiteSpace(book.EBookPdfPath))
+                    throw new ShareBookException(ShareBookException.Error.BadRequest, "Cadastre um PDF antes de reativar o livro digital.");
 
-            previousWinner = book.BookUsers.SingleOrDefault(x => x.Status == DonationStatus.Donated);
-            if (previousWinner == null)
-                throw new ShareBookException(ShareBookException.Error.BadRequest, "Não há uma pessoa ganhadora para substituir nesta doação.");
+                book.Status = BookStatus.Available;
+                transition = "Cancelado → Disponível";
+            }
+            else if (book.Status == BookStatus.WaitingSend && newStatus == BookStatus.AwaitingDonorDecision)
+            {
+                previousWinner = book.BookUsers.SingleOrDefault(x => x.Status == DonationStatus.Donated);
+                if (previousWinner == null)
+                    throw new ShareBookException(ShareBookException.Error.BadRequest, "Não há uma pessoa ganhadora para substituir nesta doação.");
 
-            var otherRequesters = book.BookUsers
-                .Where(x => x.Status == DonationStatus.Denied)
-                .ToList();
+                var otherRequesters = book.BookUsers
+                    .Where(x => x.Status == DonationStatus.Denied)
+                    .ToList();
 
-            if (otherRequesters.Count == 0)
-                throw new ShareBookException(ShareBookException.Error.BadRequest, "Não há outra pessoa interessada para escolher nesta doação.");
+                if (otherRequesters.Count == 0)
+                    throw new ShareBookException(ShareBookException.Error.BadRequest, "Não há outra pessoa interessada para escolher nesta doação.");
 
-            previousWinner.UpdateBookUser(DonationStatus.SelectionReopened, previousWinner.Note);
-            foreach (var requester in otherRequesters)
-                requester.UpdateBookUser(DonationStatus.WaitingAction, requester.Note);
+                previousWinner.UpdateBookUser(DonationStatus.SelectionReopened, previousWinner.Note);
+                foreach (var requester in otherRequesters)
+                    requester.UpdateBookUser(DonationStatus.WaitingAction, requester.Note);
 
-            book.Status = BookStatus.AwaitingDonorDecision;
-            book.ChooseDate = _timeProvider.GetUtcNow().UtcDateTime;
+                book.Status = BookStatus.AwaitingDonorDecision;
+                book.ChooseDate = _timeProvider.GetUtcNow().UtcDateTime;
+                transition = "Aguardando envio → Aguardando decisão da pessoa doadora";
+            }
+            else
+            {
+                throw new ShareBookException(ShareBookException.Error.BadRequest,
+                    "Só é permitido voltar de Aguardando envio para Aguardando decisão da pessoa doadora ou reativar um livro digital cancelado.");
+            }
 
             var saoPauloNow = DateTimeHelper.ConvertDateTimeSaoPaulo(_timeProvider.GetUtcNow().UtcDateTime);
-            var entry = $"{saoPauloNow:dd/MM/yyyy HH:mm} - Status alterado por {adminName}: Aguardando envio → Aguardando decisão da pessoa doadora. Motivo: {reason.Trim()}";
+            var entry = $"{saoPauloNow:dd/MM/yyyy HH:mm} - Status alterado por {adminName}: {transition}. Motivo: {reason.Trim()}";
             book.AdminNotes = string.IsNullOrWhiteSpace(book.AdminNotes)
                 ? entry
                 : $"{book.AdminNotes}\n{entry}";
@@ -323,7 +338,8 @@ public class BookUserService(
             throw;
         }
 
-        await _bookUsersEmailService.SendEmailWinnerSelectionReopenedAsync(previousWinner!);
+        if (previousWinner != null)
+            await _bookUsersEmailService.SendEmailWinnerSelectionReopenedAsync(previousWinner);
     }
 
     public async Task<Result<Book>> CancelAsync(BookCancelationDTO dto)
