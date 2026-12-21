@@ -24,6 +24,9 @@ public static class OpenTelemetryConfiguration
                 serviceVersion: typeof(Program).Assembly.GetName().Version?.ToString()))
             .WithMetrics(metrics =>
             {
+                // Outbound HTTP metrics create high-cardinality histograms but do
+                // not feed the engineering dashboard. Keep server-side HTTP,
+                // runtime, and Kestrel telemetry only.
                 metrics
                     .AddAspNetCoreInstrumentation()
                     .AddRuntimeInstrumentation()
