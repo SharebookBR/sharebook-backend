@@ -26,12 +26,10 @@ public static class OpenTelemetryConfiguration
             {
                 metrics
                     .AddAspNetCoreInstrumentation()
-                    .AddHttpClientInstrumentation()
                     .AddRuntimeInstrumentation()
                     .AddMeter(
                         "Microsoft.AspNetCore.Hosting",
                         "Microsoft.AspNetCore.Server.Kestrel",
-                        "System.Net.Http",
                         "System.Runtime")
                     .AddOtlpExporter();
             });
