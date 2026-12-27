@@ -688,7 +688,20 @@ public class AnalyticsService(
             ["weekly_surprise_shelf_book_click"] = "weekly_surprise"
         };
 
-    private static readonly List<string> HomeShelfEvents = [.. HomeShelfEventToShelf.Keys];
+    private const int HomeShelfMaximumPosition = 12;
+
+    private static readonly List<string> HomeShelfEvents =
+    [
+        .. HomeShelfEventToShelf.Keys,
+        .. HomeShelfEventToShelf.Values
+            .Distinct()
+            .SelectMany(shelfId => Enumerable.Range(1, HomeShelfMaximumPosition)
+                .SelectMany(position => new[]
+                {
+                    $"shelf_{shelfId}_p{position}_impression",
+                    $"shelf_{shelfId}_p{position}_click"
+                }))
+    ];
 
     private async Task<Dictionary<string, List<PhysicalShelfBookMetric>>> FetchHomeShelfBooksAsync(
         BetaAnalyticsDataClient client, string property, DateRange dateRange)
@@ -753,28 +766,29 @@ public class AnalyticsService(
         int slugIndex,
         int titleIndex)
     {
-        var metricsByShelfAndSlug = new Dictionary<string, Dictionary<string, PhysicalShelfBookMetric>>();
+        var metricsByShelfAndBookPosition = new Dictionary<string, Dictionary<string, PhysicalShelfBookMetric>>();
 
         foreach (var row in rows)
         {
             var eventName = row.DimensionValues[eventNameIndex].Value;
-            if (!HomeShelfEventToShelf.TryGetValue(eventName, out var shelfId))
+            if (!TryGetHomeShelfEventContext(eventName, out var shelfId, out var position, out var isImpression))
                 continue;
 
             var slug = row.DimensionValues[slugIndex].Value;
             if (string.IsNullOrWhiteSpace(slug) || slug == "(not set)")
                 continue;
 
-            if (!metricsByShelfAndSlug.TryGetValue(shelfId, out var metricsBySlug))
+            if (!metricsByShelfAndBookPosition.TryGetValue(shelfId, out var metricsByBookPosition))
             {
-                metricsBySlug = new Dictionary<string, PhysicalShelfBookMetric>();
-                metricsByShelfAndSlug[shelfId] = metricsBySlug;
+                metricsByBookPosition = new Dictionary<string, PhysicalShelfBookMetric>();
+                metricsByShelfAndBookPosition[shelfId] = metricsByBookPosition;
             }
 
-            if (!metricsBySlug.TryGetValue(slug, out var metric))
+            var metricKey = $"{slug}:{position?.ToString() ?? "unknown"}";
+            if (!metricsByBookPosition.TryGetValue(metricKey, out var metric))
             {
-                metric = new PhysicalShelfBookMetric { Slug = slug };
-                metricsBySlug[slug] = metric;
+                metric = new PhysicalShelfBookMetric { Slug = slug, Position = position };
+                metricsByBookPosition[metricKey] = metric;
             }
 
             var title = row.DimensionValues[titleIndex].Value;
@@ -782,7 +796,7 @@ public class AnalyticsService(
                 metric.Title = title;
 
             var eventCount = int.Parse(row.MetricValues[0].Value);
-            if (eventName.EndsWith("_impression", StringComparison.Ordinal))
+            if (isImpression)
             {
                 metric.Impressions += eventCount;
             }
@@ -792,13 +806,47 @@ public class AnalyticsService(
             }
         }
 
-        return metricsByShelfAndSlug.ToDictionary(
+        return metricsByShelfAndBookPosition.ToDictionary(
             pair => pair.Key,
             pair => pair.Value.Values
                 .OrderByDescending(metric => metric.Impressions)
                 .ThenByDescending(metric => metric.Clicks)
+                .ThenBy(metric => metric.Position)
                 .ThenBy(metric => metric.Title)
                 .ToList());
+    }
+
+    private static bool TryGetHomeShelfEventContext(
+        string eventName,
+        out string shelfId,
+        out int? position,
+        out bool isImpression)
+    {
+        if (HomeShelfEventToShelf.TryGetValue(eventName, out var legacyShelfId))
+        {
+            shelfId = legacyShelfId;
+            position = null;
+            isImpression = eventName.EndsWith("_impression", StringComparison.Ordinal);
+            return true;
+        }
+
+        var match = System.Text.RegularExpressions.Regex.Match(
+            eventName,
+            "^shelf_(?<shelf>.+)_p(?<position>[1-9][0-9]*)_(?<interaction>impression|click)$",
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        if (!match.Success || !int.TryParse(match.Groups["position"].Value, out var parsedPosition))
+        {
+            shelfId = string.Empty;
+            position = null;
+            isImpression = false;
+            return false;
+        }
+
+        shelfId = match.Groups["shelf"].Value;
+        position = parsedPosition;
+        isImpression = match.Groups["interaction"].Value == "impression";
+        return true;
     }
 
     private async Task<List<EventMetric>> FetchEventSummaryAsync(
