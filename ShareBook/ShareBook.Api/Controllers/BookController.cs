@@ -534,9 +534,10 @@ public class BookController(IBookService bookService,
         [FromQuery] string? search = null,
         [FromQuery] string? status = null,
         [FromQuery] string? bucket = null,
-        [FromQuery] string? type = null)
+        [FromQuery] string? type = null,
+        [FromQuery] Guid? bookId = null)
     {
-        var books = await _service.GetAdminBooksAsync(page, pageSize, search, status, bucket, type);
+        var books = await _service.GetAdminBooksAsync(page, pageSize, search, status, bucket, type, bookId);
 
         var items = _mapper.Map<List<BookVMAdm>>(books.Items);
         for (var index = 0; index < books.Items.Count; index++)
