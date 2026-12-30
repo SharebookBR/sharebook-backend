@@ -29,6 +29,7 @@ public class BookUserEmailService(IUserService userService, IEmailService emailS
     private const string BookTrackingNumberNoticeWinnerTitle = "Seu livro está a caminho";
     private const string BookNoticeInterestedTemplate = "BookNoticeInterestedTemplate";
     private const string BookNoticeInterestedTitle = "Sua solicitação foi registrada";
+    private const string DecisionDatePostponedTitle = "A data de escolha do livro mudou";
 
     private readonly IUserService _userService = userService;
     private readonly IEmailService _emailService = emailService;
@@ -194,6 +195,21 @@ public class BookUserEmailService(IUserService userService, IEmailService emailS
         }
     }
 
+    public async Task SendEmailDecisionDatePostponedAsync(Book book, IEnumerable<BookUser> interestedUsers)
+    {
+        var chooseDate = book.ChooseDate?.ToString("dd/MM/yyyy") ?? "em breve";
+        var html = await _emailTemplate.GenerateHtmlFromTemplateAsync("BookDecisionDatePostponedTemplate", new
+        {
+            BookTitle = book.Title,
+            ChooseDate = chooseDate
+        });
+
+        foreach (var request in interestedUsers.Where(x => x.Status == ShareBook.Domain.Enums.DonationStatus.WaitingAction && x.User != null && x.User.AllowSendingEmail))
+        {
+            await _emailService.SendAsync(request.User.Email, request.User.Name, html, DecisionDatePostponedTitle);
+        }
+    }
+
     /// <summary>
     /// Metodo tem como finalizado fazer tratativas na geração da informação de localidade que será enviado doador
     /// </summary>
@@ -229,12 +245,11 @@ public class BookUserEmailService(IUserService userService, IEmailService emailS
         var html = await _emailTemplate.GenerateHtmlFromTemplateAsync(BookNoticeDeclinedUsersTemplate, vm);
         var emailSubject = $"Outra pessoa receberá o livro \"{book.Title}\"";
 
-        bookUsersDeclined.ForEach(async (bookUser) =>
+        foreach (var bookUser in bookUsersDeclined)
         {
-            // TODO: Find out a better approach instead of awaiting one by one
             if (bookUser.User.AllowSendingEmail)
                 await _emailService.SendAsync(bookUser.User.Email, bookUser.User.Name, html, emailSubject);
-        });
+        }
 
     }
 
@@ -243,12 +258,11 @@ public class BookUserEmailService(IUserService userService, IEmailService emailS
         var vm = new { book };
         var html = await _emailTemplate.GenerateHtmlFromTemplateAsync(BookCanceledNoticeUsersTemplate, vm);
 
-        bookUsers.ForEach(async (bookUser) =>
+        foreach (var bookUser in bookUsers)
         {
-            // TODO: Find out a better approach instead of awaiting one by one
             if (bookUser.User.AllowSendingEmail)
                 await _emailService.SendAsync(bookUser.User.Email, bookUser.User.Name, html, $"A doação do livro \"{book.Title}\" foi cancelada");
-        });
+        }
         
     }
 

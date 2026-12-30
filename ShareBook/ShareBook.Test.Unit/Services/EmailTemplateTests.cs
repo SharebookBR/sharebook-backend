@@ -497,6 +497,7 @@ public class EmailTemplateTests
             "BookApprovedTemplate.html",
             "BookCanceledNoticeUsersTemplate.html",
             "BookCanceledTemplate.html",
+            "BookDecisionDatePostponedTemplate.html",
             "BookDonatedNotifyDonorTemplate.html",
             "BookDonatedTemplate.html",
             "BookNoticeDeclinedUsersTemplate.html",

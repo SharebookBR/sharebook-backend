@@ -4,6 +4,7 @@ using ShareBook.Api.AutoMapper;
 using ShareBook.Api.ViewModels;
 using ShareBook.Domain;
 using ShareBook.Domain.Enums;
+using System;
 using Xunit;
 
 namespace ShareBook.Test.Unit.Api;
@@ -41,5 +42,19 @@ public class MyBookRequestMappingTests
         Assert.Null(result.TrackingNumber);
         Assert.Equal("livro-compartilhado.jpg", result.ImageSlug);
         Assert.Equal(3, result.ImageVersion);
+    }
+
+    [Fact]
+    public void MyRequestIncludesBookChooseDate()
+    {
+        var chooseDate = new DateTime(2027, 1, 15);
+        var request = new BookUser
+        {
+            Book = new Book { ChooseDate = chooseDate }
+        };
+
+        var result = _mapper.Map<MyBookRequestVM>(request);
+
+        Assert.Equal(chooseDate, result.ChooseDate);
     }
 }

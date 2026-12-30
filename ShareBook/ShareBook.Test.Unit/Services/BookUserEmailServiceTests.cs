@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Caching.Memory;
 using Moq;
+using ShareBook.Domain;
 using ShareBook.Service;
 using ShareBook.Service.Notification;
 using ShareBook.Test.Unit.Mocks;
@@ -15,6 +16,46 @@ public class BookUserEmailServiceTests
     private readonly Mock<IEmailService> _mockEmailService = new();
     private readonly Mock<IEmailTemplate> _mockEmailTemplate = new();
     private readonly Mock<IPushNotificationService> _mockNotificationService = new();
+
+    [Fact]
+    public async Task SendEmailDecisionDatePostponedNotifiesOnlyInterestedUsersWhoAllowEmail()
+    {
+        var interestedUser = UserMock.GetDonor();
+        var optedOutUser = UserMock.GetDonor();
+        optedOutUser.Email = "opted-out@example.com";
+        optedOutUser.AllowSendingEmail = false;
+        var book = new Book { Title = "Livro compartilhado", ChooseDate = new DateTime(2027, 1, 15) };
+        var requests = new[]
+        {
+            new BookUser { Book = book, User = interestedUser },
+            new BookUser { Book = book, User = optedOutUser }
+        };
+        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        _mockEmailTemplate
+            .Setup(template => template.GenerateHtmlFromTemplateAsync("BookDecisionDatePostponedTemplate", It.IsAny<object>()))
+            .ReturnsAsync("<p>A data mudou para 15/01/2027</p>");
+
+        var service = new BookUserEmailService(
+            _mockUserService.Object,
+            _mockEmailService.Object,
+            _mockEmailTemplate.Object,
+            _mockNotificationService.Object,
+            memoryCache,
+            TimeProvider.System);
+
+        await service.SendEmailDecisionDatePostponedAsync(book, requests);
+
+        _mockEmailService.Verify(email => email.SendAsync(
+            interestedUser.Email,
+            interestedUser.Name,
+            "<p>A data mudou para 15/01/2027</p>",
+            "A data de escolha do livro mudou"), Times.Once);
+        _mockEmailService.Verify(email => email.SendAsync(
+            optedOutUser.Email,
+            It.IsAny<string>(),
+            It.IsAny<string>(),
+            It.IsAny<string>()), Times.Never);
+    }
 
     [Fact]
     public async Task SendEmailMaxRequestsUsesSuccessCopy()

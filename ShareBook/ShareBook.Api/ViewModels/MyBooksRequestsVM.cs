@@ -19,6 +19,9 @@ public class MyBookRequestVM
 
     public string? TrackingNumber { get; set; }
 
+    // Previsão da escolha; usada para manter a pessoa solicitante informada.
+    public DateTime? ChooseDate { get; set; }
+
     public Guid BookId { get; set; }
 
     public string? Slug { get; set; }

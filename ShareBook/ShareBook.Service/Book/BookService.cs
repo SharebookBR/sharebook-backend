@@ -781,6 +781,15 @@ public partial class BookService(IBookRepository bookRepository,
         book.Status = BookStatus.Available;
         book.ChooseDate = _timeProvider.GetUtcNow().UtcDateTime.AddDays(10);
         await PersistBookUpdateAsync(book);
+
+        if (_bookUsersEmailService != null)
+        {
+            var interestedUsers = await _context.BookUser
+                .Include(x => x.User)
+                .Where(x => x.BookId == book.Id && x.Status == DonationStatus.WaitingAction)
+                .ToListAsync();
+            await _bookUsersEmailService.SendEmailDecisionDatePostponedAsync(book, interestedUsers);
+        }
     }
 
     public async Task ReportCopyrightAsync(string slug)

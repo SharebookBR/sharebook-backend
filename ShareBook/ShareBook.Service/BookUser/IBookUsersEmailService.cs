@@ -17,6 +17,8 @@ public interface IBookUsersEmailService
 
     Task SendEmailBookInterestedAsync(BookUser bookUser, Book book);
 
+    Task SendEmailDecisionDatePostponedAsync(Book book, IEnumerable<BookUser> interestedUsers);
+
     Task SendEmailDonationDeclinedAsync(Book book, BookUser bookUserWinner, List<BookUser> bookUsersDeclined);
 
     Task SendEmailDonationCanceledAsync(Book book, List<BookUser> bookUsers);

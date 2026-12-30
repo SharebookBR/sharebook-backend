@@ -35,6 +35,7 @@ public class BookServiceTests
     readonly Mock<IBookRepository> bookRepositoryMock;
     readonly Mock<ICategoryRepository> categoryRepositoryMock;
     readonly Mock<IBooksEmailService> bookEmailService;
+    readonly Mock<IBookUsersEmailService> bookUsersEmailServiceMock;
     readonly Mock<IUnitOfWork> unitOfWorkMock;
     readonly Mock<IBookUserService> bookUserServiceMock;
     readonly Mock<IConfiguration> configurationMock;
@@ -54,6 +55,7 @@ public class BookServiceTests
         bookRepositoryMock = new Mock<IBookRepository>();
         categoryRepositoryMock = new Mock<ICategoryRepository>();
         bookEmailService = new Mock<IBooksEmailService>();
+        bookUsersEmailServiceMock = new Mock<IBookUsersEmailService>();
         bookUserServiceMock = new Mock<IBookUserService>();
         configurationMock = new Mock<IConfiguration>();
         sqsMock = new Mock<NewBookQueue>();
@@ -70,6 +72,35 @@ public class BookServiceTests
         ebookServiceMock.Setup(service => service.UploadPdfAsync(It.IsAny<Book>())).ReturnsAsync("EBooks/test-book.pdf");
         categoryRepositoryMock.Setup(repo => repo.Get()).Returns(new[] { new Category { Id = Guid.NewGuid(), Name = "Leaf" } }.AsQueryable());
         bookServiceMock.Setup(service => service.InsertAsync(It.IsAny<Book>())).ReturnsAsync(() => new Result<Book>(new Book())).Verifiable();
+    }
+
+    [Fact]
+    public async Task RenewChooseDateNotifiesPeopleWithActiveRequests()
+    {
+        await using var context = await CreateEmptyContextAsync();
+        var interestedUser = NewReleaseInterestUser("reader@example.com");
+        var book = new Book
+        {
+            Title = "Livro em decisão",
+            Author = "Autoria",
+            ImageSlug = "livro-em-decisao.jpg",
+            Status = BookStatus.AwaitingDonorDecision,
+            ChooseDate = DateTime.UtcNow.AddDays(-1),
+            CategoryId = Guid.NewGuid()
+        };
+        var request = new BookUser { Book = book, User = interestedUser };
+        context.Books.Add(book);
+        context.BookUser.Add(request);
+        await context.SaveChangesAsync();
+        var service = CreateService(new BookRepository(context), context);
+
+        await service.RenewChooseDateAsync(book.Id);
+
+        Assert.Equal(BookStatus.Available, book.Status);
+        Assert.True(book.ChooseDate > DateTime.UtcNow.AddDays(9));
+        bookUsersEmailServiceMock.Verify(email => email.SendEmailDecisionDatePostponedAsync(
+            It.Is<Book>(updated => updated.Id == book.Id && updated.ChooseDate == book.ChooseDate),
+            It.Is<IEnumerable<BookUser>>(users => users.Count() == 1 && users.Single().User.Email == "reader@example.com")), Times.Once);
     }
 
     [Fact]
@@ -1249,7 +1280,8 @@ public class BookServiceTests
         => new BookService(repository, context,
             unitOfWork ?? unitOfWorkMock.Object, new BookValidator(),
             uploadServiceMock.Object, bookEmailService.Object, configurationMock.Object,
-            sqsMock.Object, ebookServiceMock.Object, categoryRepositoryMock.Object, TimeProvider.System, currentUserAccessorMock.Object, tagServiceMock.Object);
+            sqsMock.Object, ebookServiceMock.Object, categoryRepositoryMock.Object, TimeProvider.System, currentUserAccessorMock.Object, tagServiceMock.Object,
+            bookUsersEmailServiceMock.Object);
 
     private static User NewReleaseInterestUser(string email) => new()
     {
