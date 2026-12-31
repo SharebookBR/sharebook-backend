@@ -17,7 +17,8 @@ public partial class BookService
         string? search = null,
         string? status = null,
         string? bucket = null,
-        string? type = null)
+        string? type = null,
+        Guid? bookId = null)
     {
         var normalizedPage = page <= 0 ? 1 : page;
         var normalizedItemsPerPage = itemsPerPage <= 0 ? 24 : Math.Min(itemsPerPage, 100);
@@ -25,7 +26,7 @@ public partial class BookService
         var baseQuery = BuildAdminBooksQuery();
         var summary = await BuildAdminSummaryAsync(baseQuery);
 
-        var filteredQuery = ApplyAdminBooksFilters(baseQuery, search, status, bucket, type);
+        var filteredQuery = ApplyAdminBooksFilters(baseQuery, search, status, bucket, type, bookId);
         var totalItems = await filteredQuery.CountAsync();
         var totalPages = Math.Max((int)Math.Ceiling(totalItems / (double)normalizedItemsPerPage), 1);
         var effectivePage = Math.Min(normalizedPage, totalPages);
@@ -121,8 +122,12 @@ public partial class BookService
         string? search,
         string? status,
         string? bucket,
-        string? type)
+        string? type,
+        Guid? bookId)
     {
+        if (bookId.HasValue)
+            query = query.Where(x => x.Id == bookId.Value);
+
         var normalizedSearch = (search ?? string.Empty).Trim().ToLower();
         if (!string.IsNullOrWhiteSpace(normalizedSearch))
         {

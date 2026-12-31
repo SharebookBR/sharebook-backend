@@ -44,7 +44,8 @@ public interface IBookService : IBaseService<Book>
         string? search = null,
         string? status = null,
         string? bucket = null,
-        string? type = null);
+        string? type = null,
+        Guid? bookId = null);
 
     Task<PagedList<Book>> FullSearchAsync(string criteria, int page, int itemsPerPage, bool isAdmin = false);
 

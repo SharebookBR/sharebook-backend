@@ -383,6 +383,42 @@ public class BookServiceTests
     }
 
     [Fact]
+    public async Task GetAdminBooksAsync_BookIdFilter_ReturnsOnlyMatchingBook()
+    {
+        await using var context = await CreateEmptyContextAsync();
+        var donor = new User
+        {
+            Id = _currentUserId,
+            Name = "Doadora",
+            Email = "doadora@example.com",
+            Password = "password",
+            PasswordSalt = "salt",
+            Address = new Address { City = "Sao Paulo", State = "SP", Country = "Brasil" }
+        };
+        var category = new Category { Name = "Literatura" };
+        var matchingBook = new Book
+        {
+            Title = "Livro solicitado", Author = "Autora", Slug = "livro-solicitado",
+            ImageSlug = "livro-solicitado.jpg", Status = BookStatus.WaitingApproval,
+            Type = BookType.Printed, User = donor, Category = category
+        };
+        var otherBook = new Book
+        {
+            Title = "Outro livro", Author = "Autora", Slug = "outro-livro",
+            ImageSlug = "outro-livro.jpg", Status = BookStatus.WaitingApproval,
+            Type = BookType.Printed, User = donor, Category = category
+        };
+        context.Books.AddRange(matchingBook, otherBook);
+        await context.SaveChangesAsync();
+
+        var service = CreateService(new BookRepository(context), context);
+        var result = await service.GetAdminBooksAsync(1, 24, bookId: matchingBook.Id);
+
+        Assert.Equal(1, result.TotalItems);
+        Assert.Equal(matchingBook.Id, Assert.Single(result.Items).Id);
+    }
+
+    [Fact]
     public async Task GetAdminBooksAsync_ScheduledBucket_ShouldOrderByReleaseDateAscending()
     {
         await using var context = await CreateEmptyContextAsync();

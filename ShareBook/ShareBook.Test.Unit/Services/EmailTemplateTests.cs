@@ -115,7 +115,7 @@ public class EmailTemplateTests
         Assert.Contains("Para contas novas, aprove um livro por vez antes de revisar os demais.", result);
         Assert.Contains("20/11/2026 às 04:22", result);
         Assert.Contains("bgcolor=\"#29abe2\"", result);
-        Assert.Contains("https://www.sharebook.com.br/book/form/d9f5fde8-ee7c-4cf5-aa90-35eca3c170b9", result);
+        Assert.Contains("https://www.sharebook.com.br/book/list?bookId=d9f5fde8-ee7c-4cf5-aa90-35eca3c170b9", result);
     
     }        
 
