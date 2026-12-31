@@ -139,6 +139,9 @@ public class BookController(IBookService bookService,
                 return BadRequest(captchaResult);
         }
 
+        if (!ImageHelper.ProcessingEnabled)
+            return ImageProcessingDisabled();
+
         if (createBookVM.ImageBytes is null || !ImageHelper.IsValidImage(createBookVM.ImageBytes))
             return InvalidImage();
 
@@ -169,6 +172,9 @@ public class BookController(IBookService bookService,
     [RequestSizeLimit(52428800)]
     public async Task<IActionResult> UpdateAsync(Guid Id, [FromBody] UpdateBookVM updateBookVM)
     {
+        if (updateBookVM.ImageBytes is not null && !ImageHelper.ProcessingEnabled)
+            return ImageProcessingDisabled();
+
         if (updateBookVM.ImageBytes is not null && !ImageHelper.IsValidImage(updateBookVM.ImageBytes))
             return InvalidImage();
 
@@ -885,6 +891,13 @@ public class BookController(IBookService bookService,
         var result = new Result();
         result.Messages.Add("A imagem enviada é inválida ou está corrompida.");
         return BadRequest(result);
+    }
+
+    private ObjectResult ImageProcessingDisabled()
+    {
+        var result = new Result();
+        result.Messages.Add("O envio de imagens está temporariamente indisponível.");
+        return StatusCode(StatusCodes.Status503ServiceUnavailable, result);
     }
 
     private void LogRateLimitOutcome(Book book, string slug, EBookDownloadRateLimitResult rateLimitResult)

@@ -1,7 +1,9 @@
-﻿using SixLabors.ImageSharp;
+﻿#if SIXLABORS_IMAGE_PROCESSING
+using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Webp;
 using SixLabors.ImageSharp.Processing;
+#endif
 using System;
 using System.IO;
 
@@ -9,8 +11,16 @@ namespace ShareBook.Helper.Image;
 
 public static class ImageHelper
 {
+    public static bool ProcessingEnabled =>
+#if SIXLABORS_IMAGE_PROCESSING
+        true;
+#else
+        false;
+#endif
+
     public static bool IsValidImage(byte[] imageBytes)
     {
+#if SIXLABORS_IMAGE_PROCESSING
         try
         {
             using var image = SixLabors.ImageSharp.Image.Load(imageBytes);
@@ -24,6 +34,9 @@ public static class ImageHelper
         {
             return false;
         }
+#else
+        return false;
+#endif
     }
 
     public static string FormatImageName(string originalName, string slug)
@@ -55,6 +68,7 @@ public static class ImageHelper
         int quality = 78,
         float sharpenSigma = 0.8f)
     {
+#if SIXLABORS_IMAGE_PROCESSING
         if (imageBytes == null || imageBytes.Length == 0)
         {
             throw new ArgumentException("A imagem da capa é obrigatória.", nameof(imageBytes));
@@ -94,6 +108,9 @@ public static class ImageHelper
         });
 
         return output.ToArray();
+#else
+        throw new NotSupportedException("O processamento de imagens está desabilitado nesta compilação.");
+#endif
     }
     
     /// <summary>
@@ -105,6 +122,7 @@ public static class ImageHelper
     /// <exception cref="ArgumentException"></exception>
     public static byte[] ResizeImage(byte[] imageBytes, int scalefactor)
     {
+#if SIXLABORS_IMAGE_PROCESSING
         if (scalefactor <= 0)
         {
             throw new ArgumentException("'scalefactor' deve ser maior que 0");
@@ -126,5 +144,8 @@ public static class ImageHelper
         image.Save(memoryStream, imageFormat);
 
         return memoryStream.ToArray();
+#else
+        throw new NotSupportedException("O processamento de imagens está desabilitado nesta compilação.");
+#endif
     }
 }
