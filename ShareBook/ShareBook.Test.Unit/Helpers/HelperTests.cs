@@ -1,7 +1,6 @@
 ﻿using ShareBook.Helper.Extensions;
 using ShareBook.Helper.Image;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
+using ImageMagick;
 using System;
 using System.IO;
 using System.Threading.Tasks;
@@ -120,30 +119,47 @@ public class HelperTests
     [Fact]
     public void BookThumbnailPreservesAspectRatioAndUsesWebp()
     {
-        using var source = new Image<Rgba32>(800, 1000, Color.CornflowerBlue);
+        using var source = new MagickImage(MagickColors.CornflowerBlue, (uint)800, (uint)1000);
         using var sourceStream = new MemoryStream();
-        source.SaveAsPng(sourceStream);
+        source.Write(sourceStream, MagickFormat.Png);
 
         var result = ImageHelper.CreateBookThumbnail(sourceStream.ToArray());
 
-        using var thumbnail = SixLabors.ImageSharp.Image.Load(result);
-        Assert.Equal(360, thumbnail.Width);
-        Assert.Equal(450, thumbnail.Height);
-        Assert.Equal("Webp", SixLabors.ImageSharp.Image.DetectFormat(result).Name);
+        using var thumbnail = new MagickImage(result);
+        Assert.Equal(360u, thumbnail.Width);
+        Assert.Equal(450u, thumbnail.Height);
+        Assert.Equal(MagickFormat.WebP, thumbnail.Format);
     }
 
     [Fact]
     public void BookThumbnailDoesNotUpscaleSmallCover()
     {
-        using var source = new Image<Rgba32>(120, 180, Color.CornflowerBlue);
+        using var source = new MagickImage(MagickColors.CornflowerBlue, (uint)120, (uint)180);
         using var sourceStream = new MemoryStream();
-        source.SaveAsPng(sourceStream);
+        source.Write(sourceStream, MagickFormat.Png);
 
         var result = ImageHelper.CreateBookThumbnail(sourceStream.ToArray());
 
-        using var thumbnail = SixLabors.ImageSharp.Image.Load(result);
-        Assert.Equal(120, thumbnail.Width);
-        Assert.Equal(180, thumbnail.Height);
+        using var thumbnail = new MagickImage(result);
+        Assert.Equal(120u, thumbnail.Width);
+        Assert.Equal(180u, thumbnail.Height);
+    }
+
+    [Fact]
+    public void ImageValidationRejectsCorruptJpegAndNonRasterInput()
+    {
+        Assert.False(ImageHelper.IsValidImage([0xff, 0xd8, 0xff, 0x00]));
+        Assert.False(ImageHelper.IsValidImage("<svg/>"u8.ToArray()));
+    }
+
+    [Fact]
+    public void ImageValidationRejectsDimensionsOverLimit()
+    {
+        using var oversized = new MagickImage(MagickColors.White, 8193u, 1u);
+        var bytes = oversized.ToByteArray(MagickFormat.Png);
+
+        Assert.False(ImageHelper.IsValidImage(bytes));
+        Assert.Throws<ArgumentException>(() => ImageHelper.CreateBookThumbnail(bytes));
     }
 
     [Fact]
@@ -241,9 +257,9 @@ public class HelperTests
         var result = ImageHelper.ResizeImage(imageBytes, 50);
 
         Assert.Equal(typeof(byte[]), result.GetType());
-        using var resized = SixLabors.ImageSharp.Image.Load(result);
-        Assert.Equal(100, resized.Width);
-        Assert.Equal(50, resized.Height);
+        using var resized = new MagickImage(result);
+        Assert.Equal(100u, resized.Width);
+        Assert.Equal(50u, resized.Height);
     }
 
     // Gera um PNG pequeno em memória em vez de baixar uma imagem real de um domínio
@@ -251,9 +267,9 @@ public class HelperTests
     // não de rede disponível nem daquele arquivo específico continuar existindo.
     private static byte[] CreateSamplePngBytes(int width, int height)
     {
-        using var image = new Image<Rgba32>(width, height);
+        using var image = new MagickImage(MagickColors.White, (uint)width, (uint)height);
         using var memoryStream = new MemoryStream();
-        image.SaveAsPng(memoryStream);
+        image.Write(memoryStream, MagickFormat.Png);
         return memoryStream.ToArray();
     }
 }

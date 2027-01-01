@@ -1,42 +1,62 @@
-﻿#if SIXLABORS_IMAGE_PROCESSING
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats;
-using SixLabors.ImageSharp.Formats.Webp;
-using SixLabors.ImageSharp.Processing;
-#endif
-using System;
-using System.IO;
+﻿using ImageMagick;
 
 namespace ShareBook.Helper.Image;
 
 public static class ImageHelper
 {
-    public static bool ProcessingEnabled =>
-#if SIXLABORS_IMAGE_PROCESSING
-        true;
-#else
-        false;
-#endif
+    private const long MaxPixels = 24_000_000;
+    private const uint MaxDimension = 8192;
+    private const int MaxBytes = 20 * 1024 * 1024;
 
     public static bool IsValidImage(byte[] imageBytes)
     {
-#if SIXLABORS_IMAGE_PROCESSING
         try
         {
-            using var image = SixLabors.ImageSharp.Image.Load(imageBytes);
+            using var image = ReadImage(imageBytes);
             return true;
         }
-        catch (UnknownImageFormatException)
+        catch (MagickException)
         {
             return false;
         }
-        catch (InvalidImageContentException)
+        catch (ArgumentException)
         {
             return false;
         }
-#else
-        return false;
-#endif
+    }
+
+    // Choose a raster decoder explicitly. Do not invoke ImageMagick's format autodetection
+    // (which also accepts documents, SVG and other formats we do not serve as covers).
+    private static MagickFormat AllowedFormat(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.StartsWith(new byte[] { 0xff, 0xd8, 0xff }))
+            return MagickFormat.Jpeg;
+        if (bytes.StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }))
+            return MagickFormat.Png;
+        if (bytes.Length >= 12 && bytes.StartsWith("RIFF"u8) && bytes[8..].StartsWith("WEBP"u8))
+            return MagickFormat.WebP;
+        if (bytes.StartsWith("GIF87a"u8) || bytes.StartsWith("GIF89a"u8))
+            return MagickFormat.Gif;
+        throw new ArgumentException("Formato de imagem não suportado.");
+    }
+
+    private static MagickImage ReadImage(byte[] bytes)
+    {
+        ArgumentNullException.ThrowIfNull(bytes);
+        if (bytes.Length == 0 || bytes.Length > MaxBytes)
+            throw new ArgumentException("A imagem está vazia ou excede o tamanho permitido.");
+
+        var settings = new MagickReadSettings { Format = AllowedFormat(bytes), FrameIndex = 0, FrameCount = 1 };
+        using var header = new MagickImage();
+        header.Ping(bytes, settings);
+        CheckDimensions(header.Width, header.Height);
+        return new MagickImage(bytes, settings);
+    }
+
+    private static void CheckDimensions(uint width, uint height)
+    {
+        if (width == 0 || height == 0 || width > MaxDimension || height > MaxDimension || (long)width * height > MaxPixels)
+            throw new ArgumentException("A imagem excede as dimensões permitidas.");
     }
 
     public static string FormatImageName(string originalName, string slug)
@@ -68,84 +88,35 @@ public static class ImageHelper
         int quality = 78,
         float sharpenSigma = 0.8f)
     {
-#if SIXLABORS_IMAGE_PROCESSING
-        if (imageBytes == null || imageBytes.Length == 0)
-        {
-            throw new ArgumentException("A imagem da capa é obrigatória.", nameof(imageBytes));
-        }
-
-        if (maxWidth <= 0 || maxHeight <= 0)
-        {
-            throw new ArgumentException("As dimensões máximas do thumbnail devem ser maiores que zero.");
-        }
-
-        using var image = SixLabors.ImageSharp.Image.Load(imageBytes);
-
-        image.Mutate(context => context.AutoOrient());
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxWidth);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxHeight);
+        using var image = ReadImage(imageBytes);
+        image.AutoOrient();
 
         if (image.Width > maxWidth || image.Height > maxHeight)
         {
-            image.Mutate(context => context
-                .Resize(new ResizeOptions
-                {
-                    Mode = ResizeMode.Max,
-                    Size = new Size(maxWidth, maxHeight),
-                    Sampler = KnownResamplers.Lanczos3,
-                    Compand = true
-                })
-                .GaussianSharpen(sharpenSigma));
+            image.FilterType = FilterType.Lanczos;
+            image.Resize((uint)maxWidth, (uint)maxHeight);
+            if (sharpenSigma > 0)
+                image.Sharpen(0, sharpenSigma);
         }
 
-        image.Metadata.ExifProfile = null;
-        image.Metadata.IccProfile = null;
-        image.Metadata.XmpProfile = null;
-
-        using var output = new MemoryStream();
-        image.Save(output, new WebpEncoder
-        {
-            FileFormat = WebpFileFormatType.Lossy,
-            Quality = quality
-        });
-
-        return output.ToArray();
-#else
-        throw new NotSupportedException("O processamento de imagens está desabilitado nesta compilação.");
-#endif
+        image.Strip();
+        image.Quality = (uint)quality;
+        return image.ToByteArray(MagickFormat.WebP);
     }
-    
-    /// <summary>
-    /// Scale an image by a scale factor
-    /// </summary>
-    /// <param name="imageBytes">The image bytes</param>
-    /// <param name="scalefactor">The percentage to increase (>100) or decrease(<100) the size of the image</param>
-    /// <returns>The resized image as a byte[]</returns>
-    /// <exception cref="ArgumentException"></exception>
+
     public static byte[] ResizeImage(byte[] imageBytes, int scalefactor)
     {
-#if SIXLABORS_IMAGE_PROCESSING
-        if (scalefactor <= 0)
-        {
-            throw new ArgumentException("'scalefactor' deve ser maior que 0");
-        }
-
-        using var memoryStreamInput = new MemoryStream(imageBytes);
-        IImageFormat imageFormat = SixLabors.ImageSharp.Image.DetectFormat(memoryStreamInput);
-        memoryStreamInput.Position = 0;
-        
-        using SixLabors.ImageSharp.Image image = SixLabors.ImageSharp.Image.Load(memoryStreamInput);
-
-        var width = image.Width * scalefactor / 100;
-        var height = image.Height * scalefactor / 100;
-
-        image.Mutate(x => x.Resize(width, height));
-
-        var memoryStream = new MemoryStream();
-        
-        image.Save(memoryStream, imageFormat);
-
-        return memoryStream.ToArray();
-#else
-        throw new NotSupportedException("O processamento de imagens está desabilitado nesta compilação.");
-#endif
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(scalefactor);
+        using var image = ReadImage(imageBytes);
+        var format = image.Format;
+        image.AutoOrient();
+        var width = checked((uint)Math.Max(1, (long)image.Width * scalefactor / 100));
+        var height = checked((uint)Math.Max(1, (long)image.Height * scalefactor / 100));
+        CheckDimensions(width, height);
+        image.Resize(new MagickGeometry(width, height) { IgnoreAspectRatio = true });
+        image.Strip();
+        return image.ToByteArray(format);
     }
 }

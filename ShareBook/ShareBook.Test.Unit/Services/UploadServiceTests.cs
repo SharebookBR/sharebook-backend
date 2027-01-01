@@ -1,8 +1,7 @@
 using Microsoft.Extensions.Options;
 using ShareBook.Service.Server;
 using ShareBook.Service.Upload;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
+using ImageMagick;
 using System;
 using System.IO;
 using System.Threading.Tasks;
@@ -41,9 +40,9 @@ public class UploadServiceTests
             Assert.True(File.Exists(sourcePath));
             Assert.True(File.Exists(thumbnailPath));
 
-            using var thumbnail = await Image.LoadAsync(thumbnailPath);
-            Assert.Equal(360, thumbnail.Width);
-            Assert.Equal(450, thumbnail.Height);
+            using var thumbnail = new MagickImage(thumbnailPath);
+            Assert.Equal(360u, thumbnail.Width);
+            Assert.Equal(450u, thumbnail.Height);
 
             var backfill = await service.BackfillBookThumbnailsAsync();
             Assert.Equal(1, backfill.SourceFiles);
@@ -114,17 +113,17 @@ public class UploadServiceTests
 
     private static byte[] CreatePng(int width, int height)
     {
-        using var image = new Image<Rgba32>(width, height, Color.CornflowerBlue);
+        using var image = new MagickImage(MagickColors.CornflowerBlue, (uint)width, (uint)height);
         using var stream = new MemoryStream();
-        image.SaveAsPng(stream);
+        image.Write(stream, MagickFormat.Png);
         return stream.ToArray();
     }
 
     private static byte[] CreateJpeg(int width, int height)
     {
-        using var image = new Image<Rgba32>(width, height, Color.OrangeRed);
+        using var image = new MagickImage(MagickColors.OrangeRed, (uint)width, (uint)height);
         using var stream = new MemoryStream();
-        image.SaveAsJpeg(stream);
+        image.Write(stream, MagickFormat.Jpeg);
         return stream.ToArray();
     }
 }

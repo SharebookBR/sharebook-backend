@@ -1,21 +1,17 @@
 # Build stage
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /app
-ARG ENABLE_SIXLABORS_IMAGE_PROCESSING=false
 
 # Copy source code
 COPY ShareBook/ ./ShareBook/
 
-# Test the full solution with image processing enabled, then publish the API
-# without SixLabors until its license is configured. Override the build arg to
-# re-enable it after the license is available.
 RUN dotnet restore ShareBook/ShareBook.sln \
     && dotnet build ShareBook/ShareBook.sln -c Debug --no-restore \
     && dotnet test ShareBook/ShareBook.Test.Unit/ShareBook.Test.Unit.csproj -c Debug --no-build --verbosity normal \
     && dotnet test ShareBook/ShareBook.Test.Integration/ShareBook.Test.Integration.csproj -c Debug --no-build --verbosity normal \
-    && dotnet restore ShareBook/ShareBook.Api/ShareBook.Api.csproj -p:EnableSixLaborsImageProcessing=${ENABLE_SIXLABORS_IMAGE_PROCESSING} \
-    && dotnet build ShareBook/ShareBook.Api/ShareBook.Api.csproj -c Release --no-restore -p:EnableSixLaborsImageProcessing=${ENABLE_SIXLABORS_IMAGE_PROCESSING} \
-    && dotnet publish ShareBook/ShareBook.Api/ShareBook.Api.csproj -c Release --no-build -p:EnableSixLaborsImageProcessing=${ENABLE_SIXLABORS_IMAGE_PROCESSING} -o /app/publish --verbosity normal
+    && dotnet restore ShareBook/ShareBook.Api/ShareBook.Api.csproj \
+    && dotnet build ShareBook/ShareBook.Api/ShareBook.Api.csproj -c Release --no-restore \
+    && dotnet publish ShareBook/ShareBook.Api/ShareBook.Api.csproj -c Release --no-build -o /app/publish --verbosity normal
 
 # Runtime stage
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
