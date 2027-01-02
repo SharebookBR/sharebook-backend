@@ -23,7 +23,8 @@ public class AnalyticsService(
     ILogger<AnalyticsService> logger) : IAnalyticsService
 {
     private const string PropertyId = "386966473";
-    private const string CacheKey = "ga4_dashboard";
+    private readonly DashboardCache _legacy = new("ga4_dashboard");
+    private readonly DashboardCache _iso = new("ga4_dashboard_iso");
     private const string PrelaunchInterestStartDate = "2026-10-20";
     private static readonly TimeSpan CacheDuration = TimeSpan.FromHours(24);
     private static readonly TimeSpan StaleFallbackDuration = TimeSpan.FromHours(1);
@@ -33,65 +34,77 @@ public class AnalyticsService(
     private readonly ISearchConsoleService _searchConsoleService = searchConsoleService;
     private readonly IAnalyticsBookCatalogMetadataService _catalogMetadataService = catalogMetadataService;
     private readonly ILogger<AnalyticsService> _logger = logger;
-    private readonly object _refreshGate = new();
-    private Task<AnalyticsDashboardDto>? _refreshTask;
-    private AnalyticsDashboardDto? _lastSuccessfulSnapshot;
-    private DateTimeOffset? _lastSuccessfulRefreshAtUtc;
-
-    public async Task<AnalyticsDashboardDto> GetDashboardAsync()
+    // Negotiated payloads must never share cache or in-flight refresh state.
+    private sealed class DashboardCache(string key)
     {
-        if (_cache.TryGetValue(CacheKey, out AnalyticsDashboardDto? cached) && cached != null)
+        public string Key { get; } = key;
+        public Task<AnalyticsDashboardDto>? RefreshTask { get; set; }
+        public AnalyticsDashboardDto? LastSuccessfulSnapshot { get; set; }
+        public DateTimeOffset? LastSuccessfulRefreshAtUtc { get; set; }
+    }
+
+    public async Task<AnalyticsDashboardDto> GetDashboardAsync(bool isoWeeks = false)
+    {
+        var state = isoWeeks ? _iso : _legacy;
+        AnalyticsDashboardDto dashboard;
+        if (_cache.TryGetValue(state.Key, out AnalyticsDashboardDto? cached) && cached != null)
         {
             _logger.LogInformation(
                 "Analytics dashboard cache hit. CacheAgeSeconds={CacheAgeSeconds}",
-                GetCacheAgeSeconds());
-            await EnrichViewMetadataSafeAsync(cached);
-            return cached;
+                GetCacheAgeSeconds(state));
+            dashboard = cached;
+        }
+        else
+        {
+            _logger.LogInformation("Analytics dashboard cache miss. Source={Source}", "request");
+            dashboard = await RefreshAsync(state, "request");
         }
 
-        _logger.LogInformation("Analytics dashboard cache miss. Source={Source}", "request");
-        var dashboard = await RefreshAsync("request");
         await EnrichViewMetadataSafeAsync(dashboard);
-        return dashboard;
+        // The report bounds are frozen; the current week can change while serving a stale snapshot.
+        return dashboard.WeekCalendar is { } calendar
+            ? dashboard with { WeekCalendar = calendar.WithCurrentWeek(DateTimeOffset.UtcNow) }
+            : dashboard;
     }
 
     public async Task WarmCacheAsync(string source, CancellationToken cancellationToken = default)
     {
         _logger.LogInformation("Analytics dashboard cache warm requested. Source={Source}", source);
-        await RefreshAsync(source, force: true, cancellationToken);
+        await RefreshAsync(_iso, source, force: true, cancellationToken);
     }
 
     private async Task<AnalyticsDashboardDto> RefreshAsync(
+        DashboardCache state,
         string source,
         bool force = false,
         CancellationToken cancellationToken = default)
     {
         Task<AnalyticsDashboardDto> refreshTask;
 
-        lock (_refreshGate)
+        lock (state)
         {
-            if (_refreshTask is { IsCompleted: false })
+            if (state.RefreshTask is { IsCompleted: false })
             {
                 _logger.LogInformation(
                     "Analytics dashboard refresh already in progress. Source={Source}",
                     source);
-                refreshTask = _refreshTask;
+                refreshTask = state.RefreshTask;
             }
-            else if (!force && _cache.TryGetValue(CacheKey, out AnalyticsDashboardDto? cached) && cached != null)
+            else if (!force && _cache.TryGetValue(state.Key, out AnalyticsDashboardDto? cached) && cached != null)
             {
                 return cached;
             }
             else
             {
-                _refreshTask = RefreshCoreAsync(source);
-                refreshTask = _refreshTask;
+                state.RefreshTask = RefreshCoreAsync(state, source);
+                refreshTask = state.RefreshTask;
             }
         }
 
         return await refreshTask.WaitAsync(cancellationToken);
     }
 
-    private async Task<AnalyticsDashboardDto> RefreshCoreAsync(string source)
+    private async Task<AnalyticsDashboardDto> RefreshCoreAsync(DashboardCache state, string source)
     {
         var stopwatch = Stopwatch.StartNew();
         _logger.LogInformation(
@@ -101,11 +114,11 @@ public class AnalyticsService(
         try
         {
             var client = BuildClient();
-            var dto = await FetchAsync(client);
+            var dto = await FetchAsync(client, state == _iso);
 
-            _cache.Set(CacheKey, dto, CacheDuration);
-            _lastSuccessfulSnapshot = dto;
-            _lastSuccessfulRefreshAtUtc = DateTimeOffset.UtcNow;
+            _cache.Set(state.Key, dto, CacheDuration);
+            state.LastSuccessfulSnapshot = dto;
+            state.LastSuccessfulRefreshAtUtc = DateTimeOffset.UtcNow;
 
             _logger.LogInformation(
                 "Analytics dashboard refresh succeeded. Source={Source} ElapsedMs={ElapsedMs} CacheDurationHours={CacheDurationHours}",
@@ -117,27 +130,27 @@ public class AnalyticsService(
         }
         catch (Exception exception)
         {
-            if (_cache.TryGetValue(CacheKey, out AnalyticsDashboardDto? cached) && cached != null)
+            if (_cache.TryGetValue(state.Key, out AnalyticsDashboardDto? cached) && cached != null)
             {
                 _logger.LogWarning(
                     exception,
                     "Analytics dashboard refresh failed; preserving current cache. Source={Source} ElapsedMs={ElapsedMs} SnapshotAgeSeconds={SnapshotAgeSeconds}",
                     source,
                     stopwatch.Elapsed.TotalMilliseconds,
-                    GetCacheAgeSeconds());
+                    GetCacheAgeSeconds(state));
                 return cached;
             }
 
-            if (_lastSuccessfulSnapshot != null)
+            if (state.LastSuccessfulSnapshot != null)
             {
-                _cache.Set(CacheKey, _lastSuccessfulSnapshot, StaleFallbackDuration);
+                _cache.Set(state.Key, state.LastSuccessfulSnapshot, StaleFallbackDuration);
                 _logger.LogWarning(
                     exception,
                     "Analytics dashboard refresh failed; serving stale snapshot. Source={Source} ElapsedMs={ElapsedMs} SnapshotAgeSeconds={SnapshotAgeSeconds}",
                     source,
                     stopwatch.Elapsed.TotalMilliseconds,
-                    GetCacheAgeSeconds());
-                return _lastSuccessfulSnapshot;
+                    GetCacheAgeSeconds(state));
+                return state.LastSuccessfulSnapshot;
             }
 
             _logger.LogError(
@@ -149,17 +162,17 @@ public class AnalyticsService(
         }
         finally
         {
-            lock (_refreshGate)
+            lock (state)
             {
-                _refreshTask = null;
+                state.RefreshTask = null;
             }
         }
     }
 
-    private double? GetCacheAgeSeconds()
+    private static double? GetCacheAgeSeconds(DashboardCache state)
     {
-        return _lastSuccessfulRefreshAtUtc.HasValue
-            ? (DateTimeOffset.UtcNow - _lastSuccessfulRefreshAtUtc.Value).TotalSeconds
+        return state.LastSuccessfulRefreshAtUtc.HasValue
+            ? (DateTimeOffset.UtcNow - state.LastSuccessfulRefreshAtUtc.Value).TotalSeconds
             : null;
     }
 
@@ -176,27 +189,31 @@ public class AnalyticsService(
         }.Build();
     }
 
-    private async Task<AnalyticsDashboardDto> FetchAsync(BetaAnalyticsDataClient client)
+    private async Task<AnalyticsDashboardDto> FetchAsync(BetaAnalyticsDataClient client, bool isoWeeks)
     {
         var searchConsoleTask = MeasureAsync("search_console", FetchSearchConsoleSafeAsync);
         var property = $"properties/{PropertyId}";
-        var dateRange = new DateRange { StartDate = "84daysAgo", EndDate = "today" };
+        var reportDate = AnalyticsWeekCalendar.PropertyDate(DateTimeOffset.UtcNow);
+        var reportStart = reportDate.AddDays(-84);
+        var dateRange = isoWeeks
+            ? new DateRange { StartDate = AnalyticsWeekCalendar.DateString(reportStart), EndDate = AnalyticsWeekCalendar.DateString(reportDate) }
+            : new DateRange { StartDate = "84daysAgo", EndDate = "today" };
 
-        var sessions = await MeasureAsync("ga4.sessions_by_week", () => FetchWeeklyMetricAsync(client, property, dateRange, "sessions"));
-        var downloads = await MeasureAsync("ga4.downloads_by_week", () => FetchWeeklyEventAsync(client, property, dateRange, "ebook_download"));
+        var sessions = await MeasureAsync("ga4.sessions_by_week", () => FetchWeeklyMetricAsync(client, property, dateRange, isoWeeks, "sessions"));
+        var downloads = await MeasureAsync("ga4.downloads_by_week", () => FetchWeeklyEventAsync(client, property, dateRange, isoWeeks, "ebook_download"));
         var totalDownloads = await MeasureAsync("ga4.total_downloads", () => FetchEventTotalAsync(client, property, dateRange, "ebook_download"));
         var totalLogins = await MeasureAsync("ga4.total_logins", () => FetchEventTotalAsync(client, property, dateRange, "login"));
         var totalSignups = await MeasureAsync("ga4.total_signups", () => FetchEventTotalAsync(client, property, dateRange, "sign_up"));
-        var loginsByWeek = await MeasureAsync("ga4.logins_by_week", () => FetchWeeklyEventAsync(client, property, dateRange, "login"));
-        var signupsByWeek = await MeasureAsync("ga4.signups_by_week", () => FetchWeeklyEventAsync(client, property, dateRange, "sign_up"));
+        var loginsByWeek = await MeasureAsync("ga4.logins_by_week", () => FetchWeeklyEventAsync(client, property, dateRange, isoWeeks, "login"));
+        var signupsByWeek = await MeasureAsync("ga4.signups_by_week", () => FetchWeeklyEventAsync(client, property, dateRange, isoWeeks, "sign_up"));
         var topViews = await MeasureAsync("ga4.top_books_by_views", () => FetchTopBooksAsync(client, property, dateRange, byDownload: false));
         var topDownloads = await MeasureAsync("ga4.top_books_by_downloads", () => FetchTopBooksAsync(client, property, dateRange, byDownload: true));
-        var topViewsPerWeek = await MeasureAsync("ga4.top_books_by_views_per_week", () => FetchTopBooksWeeklyAsync(client, property, dateRange, byDownload: false));
-        var topDownloadsPerWeek = await MeasureAsync("ga4.top_books_by_downloads_per_week", () => FetchTopBooksWeeklyAsync(client, property, dateRange, byDownload: true));
+        var topViewsPerWeek = await MeasureAsync("ga4.top_books_by_views_per_week", () => FetchTopBooksWeeklyAsync(client, property, dateRange, isoWeeks, byDownload: false));
+        var topDownloadsPerWeek = await MeasureAsync("ga4.top_books_by_downloads_per_week", () => FetchTopBooksWeeklyAsync(client, property, dateRange, isoWeeks, byDownload: true));
         var eventSummary = await MeasureAsync("ga4.event_summary", () => FetchEventSummaryAsync(client, property, dateRange));
-        var eventSummaryPerWeek = await MeasureAsync("ga4.event_summary_per_week", () => FetchEventSummaryWeeklyAsync(client, property, dateRange));
+        var eventSummaryPerWeek = await MeasureAsync("ga4.event_summary_per_week", () => FetchEventSummaryWeeklyAsync(client, property, dateRange, isoWeeks));
         var homeShelfBooks = await MeasureAsync("ga4.home_shelf_books", () => FetchHomeShelfBooksAsync(client, property, dateRange));
-        var homeShelfBooksPerWeek = await MeasureAsync("ga4.home_shelf_books_per_week", () => FetchHomeShelfBooksWeeklyAsync(client, property, dateRange));
+        var homeShelfBooksPerWeek = await MeasureAsync("ga4.home_shelf_books_per_week", () => FetchHomeShelfBooksWeeklyAsync(client, property, dateRange, isoWeeks));
         var physicalShelfBooks = homeShelfBooks.GetValueOrDefault("physical", []);
         var physicalShelfBooksPerWeek = homeShelfBooksPerWeek.ToDictionary(
             pair => pair.Key,
@@ -204,7 +221,7 @@ public class AnalyticsService(
         var prelaunchInterestFunnel = await MeasureAsync("ga4.prelaunch_interest_funnel", () => FetchPrelaunchInterestFunnelAsync(client, property));
         var searchAnalytics = await MeasureAsync("ga4.search_analytics", () => FetchSearchAnalyticsAsync(client, property));
 
-        return new AnalyticsDashboardDto
+        var dashboard = new AnalyticsDashboardDto
         {
             Sessions = sessions,
             Downloads = downloads,
@@ -227,6 +244,10 @@ public class AnalyticsService(
             SearchAnalytics = searchAnalytics,
             SearchConsole = await searchConsoleTask
         };
+
+        return isoWeeks
+            ? dashboard with { WeekCalendar = AnalyticsWeekCalendar.Create(reportStart, reportDate, dashboard) }
+            : dashboard;
     }
 
     private async Task<T> MeasureAsync<T>(string operation, Func<Task<T>> action)
@@ -351,37 +372,42 @@ public class AnalyticsService(
         };
     }
 
+    private static Dimension[] WeekDimensions(bool isoWeeks) => isoWeeks
+        ? [new Dimension { Name = "isoYearIsoWeek" }]
+        : [new Dimension { Name = "year" }, new Dimension { Name = "week" }];
+
+    private static int WeekDimensionCount(bool isoWeeks) => isoWeeks ? 1 : 2;
+
+    private static string WeekKey(Row row, bool isoWeeks) => isoWeeks
+        ? row.DimensionValues[0].Value.Insert(4, "-W") // GA4 isoYearIsoWeek: YYYYWW
+        : $"{row.DimensionValues[0].Value}-W{row.DimensionValues[1].Value.PadLeft(2, '0')}";
+
     private async Task<List<WeeklyPoint>> FetchWeeklyMetricAsync(
-        BetaAnalyticsDataClient client, string property, DateRange dateRange, string metric)
+        BetaAnalyticsDataClient client, string property, DateRange dateRange, bool isoWeeks, string metric)
     {
         var response = await client.RunReportAsync(new RunReportRequest
         {
             Property = property,
             DateRanges = { dateRange },
-            Dimensions = { new Dimension { Name = "year" }, new Dimension { Name = "week" } },
-            Metrics = { new Metric { Name = metric } },
-            OrderBys =
-            {
-                new OrderBy { Dimension = new OrderBy.Types.DimensionOrderBy { DimensionName = "year" } },
-                new OrderBy { Dimension = new OrderBy.Types.DimensionOrderBy { DimensionName = "week" } }
-            }
+            Dimensions = { WeekDimensions(isoWeeks) },
+            Metrics = { new Metric { Name = metric } }
         });
 
         return response.Rows.Select(row => new WeeklyPoint
         {
-            Label = $"{row.DimensionValues[0].Value}-W{row.DimensionValues[1].Value.PadLeft(2, '0')}",
+            Label = WeekKey(row, isoWeeks),
             Value = int.Parse(row.MetricValues[0].Value)
-        }).ToList();
+        }).OrderBy(point => point.Label, StringComparer.Ordinal).ToList();
     }
 
     private async Task<List<WeeklyPoint>> FetchWeeklyEventAsync(
-        BetaAnalyticsDataClient client, string property, DateRange dateRange, string eventName)
+        BetaAnalyticsDataClient client, string property, DateRange dateRange, bool isoWeeks, string eventName)
     {
         var response = await client.RunReportAsync(new RunReportRequest
         {
             Property = property,
             DateRanges = { dateRange },
-            Dimensions = { new Dimension { Name = "year" }, new Dimension { Name = "week" } },
+            Dimensions = { WeekDimensions(isoWeeks) },
             Metrics = { new Metric { Name = "eventCount" } },
             DimensionFilter = new FilterExpression
             {
@@ -394,19 +420,14 @@ public class AnalyticsService(
                         MatchType = Filter.Types.StringFilter.Types.MatchType.Exact
                     }
                 }
-            },
-            OrderBys =
-            {
-                new OrderBy { Dimension = new OrderBy.Types.DimensionOrderBy { DimensionName = "year" } },
-                new OrderBy { Dimension = new OrderBy.Types.DimensionOrderBy { DimensionName = "week" } }
             }
         });
 
         return response.Rows.Select(row => new WeeklyPoint
         {
-            Label = $"{row.DimensionValues[0].Value}-W{row.DimensionValues[1].Value.PadLeft(2, '0')}",
+            Label = WeekKey(row, isoWeeks),
             Value = int.Parse(row.MetricValues[0].Value)
-        }).ToList();
+        }).OrderBy(point => point.Label, StringComparer.Ordinal).ToList();
     }
 
     private async Task<int> FetchEventTotalAsync(
@@ -522,7 +543,7 @@ public class AnalyticsService(
     }
 
     private async Task<Dictionary<string, List<BookMetric>>> FetchTopBooksWeeklyAsync(
-        BetaAnalyticsDataClient client, string property, DateRange dateRange, bool byDownload)
+        BetaAnalyticsDataClient client, string property, DateRange dateRange, bool isoWeeks, bool byDownload)
     {
         var request = new RunReportRequest
         {
@@ -530,8 +551,7 @@ public class AnalyticsService(
             DateRanges = { dateRange },
             Dimensions =
             {
-                new Dimension { Name = "year" },
-                new Dimension { Name = "week" },
+                WeekDimensions(isoWeeks),
                 new Dimension { Name = "pagePath" }
             },
             Metrics = { new Metric { Name = byDownload ? "eventCount" : "screenPageViews" } },
@@ -558,10 +578,8 @@ public class AnalyticsService(
 
         foreach (var row in response.Rows)
         {
-            var year = row.DimensionValues[0].Value;
-            var week = row.DimensionValues[1].Value.PadLeft(2, '0');
-            var weekKey = $"{year}-W{week}";
-            var path = row.DimensionValues[2].Value;
+            var weekKey = WeekKey(row, isoWeeks);
+            var path = row.DimensionValues[WeekDimensionCount(isoWeeks)].Value;
             var slug = path.TrimEnd('/').Split('/').Last();
             var title = string.IsNullOrEmpty(slug)
                 ? path
@@ -725,7 +743,7 @@ public class AnalyticsService(
     }
 
     private async Task<Dictionary<string, Dictionary<string, List<PhysicalShelfBookMetric>>>> FetchHomeShelfBooksWeeklyAsync(
-        BetaAnalyticsDataClient client, string property, DateRange dateRange)
+        BetaAnalyticsDataClient client, string property, DateRange dateRange, bool isoWeeks)
     {
         var response = await client.RunReportAsync(new RunReportRequest
         {
@@ -733,8 +751,7 @@ public class AnalyticsService(
             DateRanges = { dateRange },
             Dimensions =
             {
-                new Dimension { Name = "year" },
-                new Dimension { Name = "week" },
+                WeekDimensions(isoWeeks),
                 new Dimension { Name = "eventName" },
                 new Dimension { Name = "customEvent:book_slug" },
                 new Dimension { Name = "customEvent:book_title" }
@@ -744,11 +761,12 @@ public class AnalyticsService(
             Limit = 1500
         });
 
+        var firstDetail = WeekDimensionCount(isoWeeks);
         return response.Rows
-            .GroupBy(row => $"{row.DimensionValues[0].Value}-W{row.DimensionValues[1].Value.PadLeft(2, '0')}")
+            .GroupBy(row => WeekKey(row, isoWeeks))
             .ToDictionary(
                 group => group.Key,
-                group => BuildHomeShelfBookMetrics(group, eventNameIndex: 2, slugIndex: 3, titleIndex: 4));
+                group => BuildHomeShelfBookMetrics(group, firstDetail, firstDetail + 1, firstDetail + 2));
     }
 
     private static FilterExpression HomeShelfEventsFilter() => new()
@@ -881,7 +899,7 @@ public class AnalyticsService(
     }
 
     private async Task<Dictionary<string, List<EventMetric>>> FetchEventSummaryWeeklyAsync(
-        BetaAnalyticsDataClient client, string property, DateRange dateRange)
+        BetaAnalyticsDataClient client, string property, DateRange dateRange, bool isoWeeks)
     {
         var response = await client.RunReportAsync(new RunReportRequest
         {
@@ -889,8 +907,7 @@ public class AnalyticsService(
             DateRanges = { dateRange },
             Dimensions =
             {
-                new Dimension { Name = "year" },
-                new Dimension { Name = "week" },
+                WeekDimensions(isoWeeks),
                 new Dimension { Name = "eventName" }
             },
             Metrics = { new Metric { Name = "eventCount" }, new Metric { Name = "totalUsers" } },
@@ -908,8 +925,8 @@ public class AnalyticsService(
 
         foreach (var row in response.Rows)
         {
-            var weekKey = $"{row.DimensionValues[0].Value}-W{row.DimensionValues[1].Value.PadLeft(2, '0')}";
-            var eventName = row.DimensionValues[2].Value;
+            var weekKey = WeekKey(row, isoWeeks);
+            var eventName = row.DimensionValues[WeekDimensionCount(isoWeeks)].Value;
 
             if (!grouped.ContainsKey(weekKey))
                 grouped[weekKey] = new Dictionary<string, EventMetric>();
@@ -924,7 +941,9 @@ public class AnalyticsService(
 
         return grouped.ToDictionary(
             kv => kv.Key,
-            kv => TrackedEvents.Select(e => kv.Value.TryGetValue(e, out var m) ? m : new EventMetric { EventName = e }).ToList()
+            kv => isoWeeks
+                ? TrackedEvents.Where(kv.Value.ContainsKey).Select(e => kv.Value[e]).ToList()
+                : TrackedEvents.Select(e => kv.Value.TryGetValue(e, out var m) ? m : new EventMetric { EventName = e }).ToList()
         );
     }
 }

@@ -1,9 +1,12 @@
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace ShareBook.Service.Analytics;
 
-public class AnalyticsDashboardDto
+public record AnalyticsDashboardDto
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AnalyticsWeekCalendar? WeekCalendar { get; init; }
     public List<WeeklyPoint> Sessions { get; set; } = [];
     public List<WeeklyPoint> Downloads { get; set; } = [];
     public int TotalDownloads { get; set; }

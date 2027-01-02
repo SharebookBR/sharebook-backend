@@ -15,9 +15,9 @@ public class AnalyticsController(IAnalyticsService analyticsService) : Controlle
     [HttpGet("dashboard")]
     [Authorize("Bearer")]
     [AuthorizationFilter(Permissions.Permission.ApproveBook)]
-    public async Task<IActionResult> GetDashboard()
+    public async Task<IActionResult> GetDashboard([FromQuery] bool isoWeeks = false)
     {
-        var dashboard = await _analyticsService.GetDashboardAsync();
+        var dashboard = await _analyticsService.GetDashboardAsync(isoWeeks);
         return Ok(dashboard);
     }
 }
