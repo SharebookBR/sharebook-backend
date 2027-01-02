@@ -1,7 +1,11 @@
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging;
 using ShareBook.Domain;
 using ShareBook.Domain.DTOs;
+using ShareBook.Domain.Enums;
+using ShareBook.Repository;
 using ShareBook.Service.Notification;
+using ShareBook.Service.Upload;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -11,7 +15,8 @@ using System.Threading.Tasks;
 
 namespace ShareBook.Service;
 
-public class BookUserEmailService(IUserService userService, IEmailService emailService, IEmailTemplate emailTemplate, IPushNotificationService notificationService, IMemoryCache memoryCache, TimeProvider timeProvider) : IBookUsersEmailService
+public class BookUserEmailService(IUserService userService, IEmailService emailService, IEmailTemplate emailTemplate, IPushNotificationService notificationService, IMemoryCache memoryCache, TimeProvider timeProvider,
+    IBookRepository bookRepository, IUploadService uploadService, ILogger<BookUserEmailService> logger) : IBookUsersEmailService
 {
     private const string BookNoticeDonorTemplate = "BookNoticeDonorTemplate";
     private const string BookDonatedTemplate = "BookDonatedTemplate";
@@ -180,17 +185,19 @@ public class BookUserEmailService(IUserService userService, IEmailService emailS
 
         if (bookUser.User != null && bookUser.User.AllowSendingEmail)
         {
-            var vm = new
-            {
-                NameBook = bookUser.Book.Title ?? book.Title,
-                ChooseDate = string.Format("{0:dd/MM/yyyy}", book.ChooseDate ?? DateTime.Today.AddDays(30)),
-                NameInterested = bookUser.User.Name,
-            };
+            var nameBook = bookUser.Book.Title ?? book.Title;
+            var chooseDate = string.Format("{0:dd/MM/yyyy}", book.ChooseDate ?? DateTime.Today.AddDays(30));
 
             // push notification
-            await _notificationService.SendNotificationByEmailAsync(bookUser.User.Email, $"Sua solicitação pelo livro {vm.NameBook} está confirmada", $"No dia {vm.ChooseDate} a gente anuncia quem foi escolhido(a). Torça por você!");
+            await _notificationService.SendNotificationByEmailAsync(bookUser.User.Email, $"Sua solicitação pelo livro {nameBook} está confirmada", $"No dia {chooseDate} a gente anuncia quem foi escolhido(a). Torça por você!");
 
-            var html = await _emailTemplate.GenerateHtmlFromTemplateAsync(BookNoticeInterestedTemplate, vm);
+            var html = await _emailTemplate.GenerateHtmlFromTemplateAsync(BookNoticeInterestedTemplate, new
+            {
+                NameBook = BookRequestEmailRecommendations.Encode(nameBook),
+                ChooseDate = chooseDate,
+                NameInterested = BookRequestEmailRecommendations.Encode(bookUser.User.Name),
+                DigitalRecommendationsHtml = await GetDigitalRecommendationsHtmlAsync(book, isResult: false)
+            });
             await _emailService.SendAsync(bookUser.User.Email, bookUser.User.Name, html, BookNoticeInterestedTitle);
         }
     }
@@ -238,19 +245,41 @@ public class BookUserEmailService(IUserService userService, IEmailService emailS
 
     public async Task SendEmailDonationDeclinedAsync(Book book, BookUser bookUserWinner, List<BookUser> bookUsersDeclined)
     {
+        var recipients = bookUsersDeclined.Where(bookUser => bookUser.User.AllowSendingEmail).ToList();
+        if (recipients.Count == 0)
+            return;
+
+        var recommendationsHtml = await GetDigitalRecommendationsHtmlAsync(book, isResult: true);
         var vm = new
         {
-            BookTitle = book.Title,
+            BookTitle = BookRequestEmailRecommendations.Encode(book.Title),
+            ResultWithoutRecommendationsHtml = recommendationsHtml.Length == 0
+                ? BookRequestEmailRecommendations.ResultWithoutBooks
+                : string.Empty,
+            DigitalRecommendationsHtml = recommendationsHtml
         };
         var html = await _emailTemplate.GenerateHtmlFromTemplateAsync(BookNoticeDeclinedUsersTemplate, vm);
         var emailSubject = $"Outra pessoa receberá o livro \"{book.Title}\"";
 
-        foreach (var bookUser in bookUsersDeclined)
-        {
-            if (bookUser.User.AllowSendingEmail)
-                await _emailService.SendAsync(bookUser.User.Email, bookUser.User.Name, html, emailSubject);
-        }
+        foreach (var bookUser in recipients)
+            await _emailService.SendAsync(bookUser.User.Email, bookUser.User.Name, html, emailSubject);
+    }
 
+    private async Task<string> GetDigitalRecommendationsHtmlAsync(Book book, bool isResult)
+    {
+        if (book.Type != BookType.Printed)
+            return string.Empty;
+
+        try
+        {
+            var recommendations = await BookRequestEmailRecommendations.FindAsync(book, bookRepository, _cache);
+            return BookRequestEmailRecommendations.Render(recommendations, isResult, uploadService);
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning(exception, "Não foi possível montar as sugestões digitais para o livro {BookId}", book.Id);
+            return string.Empty;
+        }
     }
 
     public async Task SendEmailDonationCanceledAsync(Book book, List<BookUser> bookUsers)

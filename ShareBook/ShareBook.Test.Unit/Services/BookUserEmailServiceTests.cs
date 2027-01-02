@@ -1,8 +1,11 @@
 using Microsoft.Extensions.Caching.Memory;
 using Moq;
+using Microsoft.Extensions.Logging.Abstractions;
+using ShareBook.Repository;
 using ShareBook.Domain;
 using ShareBook.Service;
 using ShareBook.Service.Notification;
+using ShareBook.Service.Upload;
 using ShareBook.Test.Unit.Mocks;
 using System;
 using System.Threading.Tasks;
@@ -41,7 +44,10 @@ public class BookUserEmailServiceTests
             _mockEmailTemplate.Object,
             _mockNotificationService.Object,
             memoryCache,
-            TimeProvider.System);
+            TimeProvider.System,
+            Mock.Of<IBookRepository>(),
+            Mock.Of<IUploadService>(),
+            NullLogger<BookUserEmailService>.Instance);
 
         await service.SendEmailDecisionDatePostponedAsync(book, requests);
 
@@ -69,7 +75,10 @@ public class BookUserEmailServiceTests
             _mockEmailTemplate.Object,
             _mockNotificationService.Object,
             memoryCache,
-            TimeProvider.System);
+            TimeProvider.System,
+            Mock.Of<IBookRepository>(),
+            Mock.Of<IUploadService>(),
+            NullLogger<BookUserEmailService>.Instance);
 
         await service.SendEmailMaxRequestsAsync(book);
 
