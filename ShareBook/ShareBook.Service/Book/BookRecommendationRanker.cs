@@ -24,6 +24,21 @@ public static class BookRecommendationRanker
         IEnumerable<Book> candidates,
         int limit = 6,
         DateOnly? today = null)
+        => RankCore(source, candidates, limit, today, requireEmailAffinity: false);
+
+    internal static IReadOnlyList<Book> RankForRequestEmail(Book source, IEnumerable<Book> candidates, int limit)
+        => RankCore(
+            source,
+            candidates.Where(book => book.Type == BookType.Eletronic
+                && book.Status == BookStatus.Available
+                && !string.IsNullOrWhiteSpace(book.EBookPdfPath)
+                && !string.IsNullOrWhiteSpace(book.Slug)),
+            limit,
+            today: null,
+            requireEmailAffinity: true);
+
+    private static IReadOnlyList<Book> RankCore(
+        Book source, IEnumerable<Book> candidates, int limit, DateOnly? today, bool requireEmailAffinity)
     {
         if (source == null || candidates == null || limit <= 0)
             return Array.Empty<Book>();
@@ -37,8 +52,14 @@ public static class BookRecommendationRanker
         if (candidateList.Count == 0)
             return Array.Empty<Book>();
 
+        // E-mail não é vitrine: categoria/autor sozinhos não bastam. A mesma obra é
+        // elegível; as demais precisam de vocabulário em comum no título/sinopse
+        // e de similaridade textual mínima, antes dos bônus e da diversificação.
         var allBooks = candidateList.Append(source).ToList();
-        var rawVectors = allBooks.ToDictionary(book => book.Id, BuildRawVector);
+        Func<Book, Dictionary<string, double>> buildVector = requireEmailAffinity
+            ? BuildEmailAffinityVector
+            : BuildRawVector;
+        var rawVectors = allBooks.ToDictionary(book => book.Id, buildVector);
         var documentFrequency = BuildDocumentFrequency(rawVectors.Values);
         var documentCount = allBooks.Count;
         var sourceVector = ApplyInverseDocumentFrequency(rawVectors[source.Id], documentFrequency, documentCount);
@@ -46,12 +67,14 @@ public static class BookRecommendationRanker
         var referenceDate = today ?? DateOnly.FromDateTime(DateTime.UtcNow);
 
         var ranked = candidateList
-            .Select(book => new RankedBook(
-                book,
-                Score(source, book, sourceVector,
-                    ApplyInverseDocumentFrequency(rawVectors[book.Id], documentFrequency, documentCount),
-                    sourceTitleTokens,
-                    referenceDate)))
+            .Select(book => (Book: book, Vector: ApplyInverseDocumentFrequency(rawVectors[book.Id], documentFrequency, documentCount)))
+            .Where(item => !requireEmailAffinity
+                || IsEquivalentWork(source, item.Book)
+                || (sourceVector.Keys.Intersect(item.Vector.Keys, StringComparer.Ordinal).Take(2).Count() >= 2
+                    && CosineSimilarity(sourceVector, item.Vector) >= 0.15d))
+            .Select(item => new RankedBook(
+                item.Book,
+                Score(source, item.Book, sourceVector, item.Vector, sourceTitleTokens, referenceDate)))
             .OrderByDescending(item => item.Score)
             .ThenByDescending(item => item.Book.CreationDate)
             .ThenBy(item => item.Book.Id)
@@ -181,6 +204,14 @@ public static class BookRecommendationRanker
         var firstTitle = Tokenize(first.Title).ToHashSet(StringComparer.Ordinal);
         var secondTitle = Tokenize(second.Title).ToHashSet(StringComparer.Ordinal);
         return Containment(firstTitle, secondTitle) >= 0.75d;
+    }
+
+    private static Dictionary<string, double> BuildEmailAffinityVector(Book book)
+    {
+        var vector = new Dictionary<string, double>(StringComparer.Ordinal);
+        AddTokens(vector, book.Title, 1d);
+        AddTokens(vector, BookRequestEmailRecommendations.PlainSynopsis(book.Synopsis), 2d);
+        return vector;
     }
 
     private static Dictionary<string, double> BuildRawVector(Book book)
