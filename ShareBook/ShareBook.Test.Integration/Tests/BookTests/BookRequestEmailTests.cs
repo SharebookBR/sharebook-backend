@@ -129,6 +129,30 @@ public class BookRequestEmailTests
         AssertNoCards(mail.Html);
     }
 
+    [Fact]
+    public async Task SameCategoryAcceptsLooserAffinityThanOtherCategories()
+    {
+        await using var baseFactory = new ShareBookWebAppFactory();
+        await using var factory = IsolateDatabase(baseFactory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var provider = scope.ServiceProvider;
+        var db = provider.GetRequiredService<ApplicationDbContext>();
+        var source = PrintedBook();
+        const string loose = "Marés e correntes aparecem num diário de viagem sobre feiras, receitas, jardins, violinos, "
+            + "pontes, telescópios, cerâmica, abelhas, relógios, montanhas e bibliotecas.";
+        var sameCategory = DigitalBook("Diário de viagem", "mesma-categoria", source.Category, synopsis: loose);
+        var otherCategory = DigitalBook("Caderno de passeio", "outra-categoria",
+            new() { Id = Guid.NewGuid(), Name = "Culinária" }, synopsis: loose);
+        db.AddRange(source, sameCategory, otherCategory);
+        await db.SaveChangesAsync();
+
+        var (service, mail) = CreateService(provider, provider.GetRequiredService<IBookRepository>());
+        await service.SendEmailBookInterestedAsync(Request(source), source);
+
+        Assert.Contains("/livros/mesma-categoria?", mail.Html);
+        Assert.DoesNotContain("/livros/outra-categoria?", mail.Html);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

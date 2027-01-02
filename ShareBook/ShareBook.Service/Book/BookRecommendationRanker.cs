@@ -71,7 +71,7 @@ public static class BookRecommendationRanker
             .Where(item => !requireEmailAffinity
                 || IsEquivalentWork(source, item.Book)
                 || (sourceVector.Keys.Intersect(item.Vector.Keys, StringComparer.Ordinal).Take(2).Count() >= 2
-                    && CosineSimilarity(sourceVector, item.Vector) >= 0.15d))
+                    && CosineSimilarity(sourceVector, item.Vector) >= MinimumEmailSimilarity(source, item.Book)))
             .Select(item => new RankedBook(
                 item.Book,
                 Score(source, item.Book, sourceVector, item.Vector, sourceTitleTokens, referenceDate)))
@@ -126,6 +126,10 @@ public static class BookRecommendationRanker
 
         return score;
     }
+
+    // Na mesma categoria o assunto já é próximo, então basta menos vocabulário em comum.
+    private static double MinimumEmailSimilarity(Book source, Book candidate)
+        => source.CategoryId != Guid.Empty && source.CategoryId == candidate.CategoryId ? 0.05d : 0.15d;
 
     private static double ScheduledReleaseProximityBonus(Book candidate, DateOnly today, double maximumBonus)
     {
