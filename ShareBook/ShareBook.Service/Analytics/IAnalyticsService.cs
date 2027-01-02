@@ -5,6 +5,6 @@ namespace ShareBook.Service.Analytics;
 
 public interface IAnalyticsService
 {
-    Task<AnalyticsDashboardDto> GetDashboardAsync();
+    Task<AnalyticsDashboardDto> GetDashboardAsync(bool isoWeeks = false);
     Task WarmCacheAsync(string source, CancellationToken cancellationToken = default);
 }
