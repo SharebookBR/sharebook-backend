@@ -42,6 +42,26 @@ public class EmailTemplateTests
     }
 
     [Fact]
+    public async Task GeneratedHtmlKeepsEveryTemplateStylesheetIntact()
+    {
+        var folder = Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, "Email", "Templates");
+        var templates = Directory.GetFiles(folder, "*.html");
+        Assert.NotEmpty(templates);
+
+        foreach (var path in templates)
+        {
+            var result = await emailTemplate.GenerateHtmlFromTemplateAsync(Path.GetFileNameWithoutExtension(path), new { });
+            var original = await File.ReadAllTextAsync(path);
+
+            Assert.Equal(StyleBlock(original), StyleBlock(result));
+        }
+    }
+
+    private static string StyleBlock(string html)
+        => System.Text.RegularExpressions.Regex.Match(html, "<style>.*?</style>",
+            System.Text.RegularExpressions.RegexOptions.Singleline).Value;
+
+    [Fact]
     public async Task VerifyEmailBookRejectedParse()
     {
         var vm = new

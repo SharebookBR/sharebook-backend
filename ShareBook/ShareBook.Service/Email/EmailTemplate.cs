@@ -10,7 +10,8 @@ namespace ShareBook.Service;
 public class EmailTemplate : IEmailTemplate
 {
     private string TemplatesFolder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Email","Templates","{0}.html");
-    const string PropertyRegex = @"\{(.*?)\}";
+    // Só nomes de propriedade: "{ color: #333; }" do CSS não é campo a preencher.
+    const string PropertyRegex = @"\{([A-Za-z_][A-Za-z0-9_.]*)\}";
     private Dictionary<string, string> Templates { get; set; } = new Dictionary<string, string>();
 
     private string? GetPropValue(object? obj, string propName)
